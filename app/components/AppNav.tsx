@@ -9,6 +9,7 @@ import { HugImportPanel } from "@/app/components/HugImportPanel";
 import { MaterialMasterPanel } from "@/app/components/MaterialMasterPanel";
 import { SupportProgramMasterPanel } from "@/app/components/SupportProgramMasterPanel";
 import { PrepDialog } from "@/app/components/PrepDialog";
+import { DayPrintSheet } from "@/app/components/DayPrintSheet";
 import {
   AssessmentSheetPanel,
   isSafeHttpUrl,
@@ -33,7 +34,7 @@ export type AppNavPage = "study" | "floor" | "home";
 
 /**
  * 全ページ共通の上部ナビ。
- *  - 左〜中央：メイン3ボタン（タブレット記録 / 記録担当振り分け / 翌日準備）
+ *  - 左〜中央：メインボタン（タブレット記録 / 記録担当振り分け / 翌日準備 / 今日のカリキュラム表）
  *  - 右：サブメニュー（マスター・ハグデータ・生徒設定・アセスメントシート）
  * サブメニューのパネルと翌日準備はここで開くので、どのページからでも同じ操作になる。
  */
@@ -63,6 +64,8 @@ export function AppNav({
   const [masterOpen, setMasterOpen] = useState(false);
   const [supportMasterOpen, setSupportMasterOpen] = useState(false);
   const [assessmentOpen, setAssessmentOpen] = useState(false);
+  // 今日のカリキュラム・タブレット表。押した時点の日付で開く（画面を開いたまま日をまたいでも今日になる）
+  const [todaySheet, setTodaySheet] = useState<Date | null>(null);
   const [today] = useState<Date>(() => startOfDay(new Date()));
   const assessmentReady = isSafeHttpUrl(store.assessmentUrl);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -131,6 +134,14 @@ export function AppNav({
             className={`${MAIN_BASE} ${MAIN_IDLE}`}
           >
             📋 翌日準備
+          </button>
+          <button
+            type="button"
+            onClick={() => setTodaySheet(startOfDay(new Date()))}
+            title="今日のカリキュラム・タブレットの表をすぐに開きます（そのまま印刷もできます）"
+            className={`${MAIN_BASE} bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-700 dark:hover:bg-emerald-600`}
+          >
+            🖨 今日のカリキュラム表
           </button>
         </div>
 
@@ -238,6 +249,17 @@ export function AppNav({
         </div>
       </nav>
 
+      {todaySheet && (
+        <DayPrintSheet
+          store={store}
+          date={todaySheet}
+          onClose={() => setTodaySheet(null)}
+          onPrep={() => {
+            setTodaySheet(null);
+            setPrep(true);
+          }}
+        />
+      )}
       {prep && <PrepDialog store={store} today={today} onClose={() => setPrep(false)} />}
       {settingsOpen && (
         <StudentSettingsPanel
