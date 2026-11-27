@@ -140,6 +140,7 @@ export default function AttendanceCalendar() {
           hasStudySetting={store.hasStudySetting}
           students={store.students}
           onChangeType={store.setStudentType}
+          onChangeStudy={store.setStudy}
           onClose={() => setSettingsOpen(false)}
         />
       )}

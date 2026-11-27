@@ -28,7 +28,7 @@ export function MaterialAssignment({
     .map((id) => store.getMaterialById(id))
     .filter((m): m is TeachingMaterial => Boolean(m));
 
-  // 枚数とSSTの有無は、送迎アプリの児童管理で生徒ごとに決めたもの
+  // 枚数とSSTの有無は、「生徒設定」で生徒ごとに決めたもの
   const study = store.getStudy(studentId);
   const max = study.printCount;
   const available = store.materials.filter((m) => !assignedIds.includes(m.id));
@@ -50,12 +50,12 @@ export function MaterialAssignment({
           }`}
           title={
             store.hasStudySetting(studentId)
-              ? "送迎アプリの児童管理で決めた設定です"
-              : "送迎アプリから設定が届いていないため、今までどおり「SSTあり・3枚」で扱っています"
+              ? "「生徒設定」で決めた設定です（変えるときは ⚙ 生徒設定）"
+              : "まだ設定していないため「SSTあり・3枚」で扱っています（⚙ 生徒設定で変えられます）"
           }
         >
           {study.hasSST ? `SSTあり・${max}枚` : `SSTなし・${max}枚`}
-          {!store.hasStudySetting(studentId) && "（未受信）"}
+          {!store.hasStudySetting(studentId) && "（未設定）"}
         </span>
       </div>
 

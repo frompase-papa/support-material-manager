@@ -88,10 +88,12 @@ export interface AttendanceStore {
   getUnattendedStudents: (date: Date) => Student[];
 
   setStudentType: (studentId: string, type: StudentType) => void;
-  /** 生徒のSSTの有無・プリント枚数（送迎アプリの設定。未設定なら「SSTあり・3枚」） */
+  /** 生徒のSSTの有無・プリント枚数（生徒設定で決める。未設定なら「SSTあり・3枚」） */
   getStudy: (studentId: string) => StudentStudy;
-  /** 送迎アプリから、その生徒のSST・枚数が届いているか（届いていなければ getStudy は既定の「SSTあり・3枚」） */
+  /** その生徒のSST・枚数が設定済みか（未設定なら getStudy は既定の「SSTあり・3枚」） */
   hasStudySetting: (studentId: string) => boolean;
+  /** 生徒設定でSSTの有無・プリント枚数を変える。保存後に送迎アプリにも知らせる。失敗したらエラー文を返す */
+  setStudy: (studentId: string, study: StudentStudy) => Promise<string | null>;
   setMaterial: (studentId: string, date: Date, material: Material) => void;
   clearMaterial: (studentId: string, date: Date) => void;
   addAttendance: (studentId: string, date: Date) => void;
@@ -171,8 +173,8 @@ export function useAttendanceStore(): AttendanceStore {
   // この画面で「休み」「出席を追加」にした児童（送迎アプリの同期では消えない。送迎アプリの内容より優先）
   const [supportAbsences, setSupportAbsences] = useState<Record<string, string[]>>({});
   const [supportAdditions, setSupportAdditions] = useState<Record<string, string[]>>({});
-  // 送迎アプリの児童管理で決めた、生徒ごとのSSTの有無・プリント枚数（送迎アプリからのみ書き込まれる）。
-  // 画面の共有データ（json 欄）とは別の studentStudy 欄から読むだけで、画面からは保存しない
+  // 生徒ごとのSSTの有無・プリント枚数。「生徒設定」で決める（2026/11/27 までは送迎アプリから届いていた）。
+  // 画面の共有データ（json 欄）とは別の studentStudy 欄に置く。保存は setStudy だけが、この欄だけを書き換える
   const [studentStudy, setStudentStudy] = useState<Record<string, StudentStudy>>({});
   const lastStudyRef = useRef<string>("");
   const [materials, setMaterials] = useState<TeachingMaterial[]>(
@@ -564,6 +566,39 @@ export function useAttendanceStore(): AttendanceStore {
     setTypeById((prev) => ({ ...prev, [studentId]: type }));
   }, []);
 
+  // SST・枚数の保存。json 欄の保存（まとめて書き直す仕組み）には乗せず、studentStudy 欄の
+  // その生徒の分だけを、最新を読んでから書き換える（他の端末の変更を消さないため）。
+  // 保存できたら、送迎アプリ（カレンダーの表示に使う）にも知らせる。そちらの失敗では止めない
+  const setStudy = useCallback(async (studentId: string, study: StudentStudy): Promise<string | null> => {
+    const next: StudentStudy = {
+      hasSST: study.hasSST,
+      printCount: Math.max(1, Math.min(MAX_PRINT_COUNT, Math.round(study.printCount) || 3)),
+    };
+    const before = studentStudy;
+    setStudentStudy((prev) => ({ ...prev, [studentId]: next }));
+    try {
+      const ref = doc(db, "workspace", WORKSPACE_ID);
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(ref);
+        const raw = snap.exists() ? snap.data().studentStudy : undefined;
+        let saved: Record<string, StudentStudy> = {};
+        if (typeof raw === "string" && raw) saved = JSON.parse(raw) as Record<string, StudentStudy>;
+        tx.set(ref, { studentStudy: JSON.stringify({ ...saved, [studentId]: next }) }, { merge: true });
+      });
+    } catch {
+      setStudentStudy(before);
+      return "保存できませんでした。通信環境を確かめて、もう一度選んでください。";
+    }
+    fetch("/api/study-settings/sync", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ names: [studentId] }),
+    }).catch(() => {
+      /* 送迎アプリへの連絡が失敗しても、ここでの保存は済んでいる */
+    });
+    return null;
+  }, [studentStudy]);
+
   const setMaterial = useCallback(
     (studentId: string, date: Date, material: Material) => {
       const id = makeRecordId(studentId, toDateKey(date));
@@ -903,6 +938,7 @@ export function useAttendanceStore(): AttendanceStore {
     setStudentType,
     getStudy: (studentId: string) => studyOf(studentStudy, studentId),
     hasStudySetting: (studentId: string) => studentId in studentStudy,
+    setStudy,
     setMaterial,
     clearMaterial,
     addAttendance,

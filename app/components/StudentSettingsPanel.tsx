@@ -1,29 +1,44 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import {
   TYPE_OPTIONS,
   type Student,
   type StudentType,
 } from "@/app/lib/students";
-import type { StudentStudy } from "@/app/lib/teachingMaterials";
+import { MAX_PRINT_COUNT, type StudentStudy } from "@/app/lib/teachingMaterials";
 
 /**
- * 生徒の提供形態（交互提供 / カリキュラム固定）を変更する設定モーダル。
+ * 生徒の提供形態（交互提供 / カリキュラム固定）と、SSTの有無・プリント枚数を変更する設定モーダル。
+ * SST・枚数はここが正。保存すると送迎アプリにも知らせる（向こうのカレンダー表示に使う）。
  */
 export function StudentSettingsPanel({
   students,
   getStudy,
   hasStudySetting,
   onChangeType,
+  onChangeStudy,
   onClose,
 }: {
   students: Student[];
   getStudy: (studentId: string) => StudentStudy;
   hasStudySetting: (studentId: string) => boolean;
   onChangeType: (studentId: string, type: StudentType) => void;
+  onChangeStudy: (studentId: string, study: StudentStudy) => Promise<string | null>;
   onClose: () => void;
 }) {
+  // 保存に失敗したときのメッセージ（生徒ごと）
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const changeStudy = async (studentId: string, study: StudentStudy) => {
+    setErrors((prev) => {
+      const next = { ...prev };
+      delete next[studentId];
+      return next;
+    });
+    const err = await onChangeStudy(studentId, study);
+    if (err) setErrors((prev) => ({ ...prev, [studentId]: err }));
+  };
+
   // Esc キーで閉じる
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -60,7 +75,7 @@ export function StudentSettingsPanel({
         <p className="mb-4 text-xs text-zinc-500 dark:text-zinc-400">
           各生徒の提供形態を変更できます。「交互提供」は前回実績の反対を自動でセットし、
           「カリキュラム固定」は原則カリキュラムを提供します。
-          SSTの有無とプリント枚数は、送迎管理アプリの「生徒管理」で決めた内容が自動で入ります（ここでは直せません）。
+          SSTの有無とプリント枚数もここで変えます。選ぶとすぐ保存され、教材選定・印刷・送迎アプリのカレンダーに反映されます。
         </p>
 
         <ul className="flex flex-col gap-3">
@@ -75,13 +90,32 @@ export function StudentSettingsPanel({
                   style={{ backgroundColor: s.color }}
                 />
                 <span className="font-medium">{s.name}</span>
-                <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
-                  {getStudy(s.id).hasSST ? "SSTあり" : "SSTなし"} / {getStudy(s.id).printCount}枚
-                  {!hasStudySetting(s.id) && "（未受信）"}
-                </span>
                 {s.grade && (
                   <span className="text-xs text-zinc-400">{s.grade}</span>
                 )}
+              </div>
+
+              <div className="flex items-center gap-1.5 text-xs">
+                <select
+                  value={getStudy(s.id).hasSST ? "1" : "0"}
+                  onChange={(e) => changeStudy(s.id, { ...getStudy(s.id), hasSST: e.target.value === "1" })}
+                  aria-label={`${s.name}のSST`}
+                  className="rounded-md border border-zinc-300 bg-white px-1.5 py-1 dark:border-zinc-700 dark:bg-zinc-900"
+                >
+                  <option value="1">SSTあり</option>
+                  <option value="0">SSTなし</option>
+                </select>
+                <select
+                  value={String(getStudy(s.id).printCount)}
+                  onChange={(e) => changeStudy(s.id, { ...getStudy(s.id), printCount: Number(e.target.value) })}
+                  aria-label={`${s.name}のプリント枚数`}
+                  className="rounded-md border border-zinc-300 bg-white px-1.5 py-1 dark:border-zinc-700 dark:bg-zinc-900"
+                >
+                  {Array.from({ length: MAX_PRINT_COUNT }, (_, i) => i + 1).map((n) => (
+                    <option key={n} value={n}>{n}枚</option>
+                  ))}
+                </select>
+                {!hasStudySetting(s.id) && <span className="text-zinc-400">（未設定）</span>}
               </div>
 
               <div className="inline-flex overflow-hidden rounded-lg border border-zinc-300 dark:border-zinc-700">
@@ -108,6 +142,7 @@ export function StudentSettingsPanel({
                   );
                 })}
               </div>
+              {errors[s.id] && <p className="w-full text-xs text-red-600">{errors[s.id]}</p>}
             </li>
           ))}
         </ul>
