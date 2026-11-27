@@ -87,7 +87,7 @@ export default function AttendanceCalendar() {
     <div className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6">
       <AppNav
         store={store}
-        active="home"
+        active="curriculum"
         prepOpen={prepOpen}
         onPrepOpenChange={setPrepOpen}
         importDefaultYear={anchor.getFullYear()}
@@ -540,7 +540,7 @@ function DayView({
             title="この日のカリキュラム・タブレットの生徒をA3横1枚で印刷します（ホワイトボード用）"
             className="rounded-md border border-zinc-200 px-3 py-1.5 text-sm text-zinc-600 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
           >
-            🖨 A3印刷
+            🖨 印刷
           </button>
           <button
             type="button"

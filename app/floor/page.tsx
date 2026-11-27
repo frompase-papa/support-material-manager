@@ -1,12 +1,6 @@
-import { AuthProvider } from "@/app/components/AuthProvider";
-import { FloorBoard } from "@/app/components/FloorBoard";
+import { redirect } from "next/navigation";
 
-export default function FloorPage() {
-  return (
-    <main className="min-h-screen bg-zinc-50 dark:bg-zinc-950">
-      <AuthProvider>
-        <FloorBoard />
-      </AuthProvider>
-    </main>
-  );
+/** 旧URL。トップ（タブレット記録）へ移動する */
+export default function Page() {
+  redirect("/");
 }

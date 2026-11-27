@@ -9,7 +9,6 @@ import { HugImportPanel } from "@/app/components/HugImportPanel";
 import { MaterialMasterPanel } from "@/app/components/MaterialMasterPanel";
 import { SupportProgramMasterPanel } from "@/app/components/SupportProgramMasterPanel";
 import { PrepDialog } from "@/app/components/PrepDialog";
-import { DayPrintSheet } from "@/app/components/DayPrintSheet";
 import {
   AssessmentSheetPanel,
   isSafeHttpUrl,
@@ -18,7 +17,7 @@ import { startOfDay } from "@/app/lib/date";
 
 export const APP_NAME = "支援アプリ";
 
-/** メイン3ボタン（日常業務）。大きく・濃い色で、サブメニューと一目で区別できるようにする */
+/** メインボタン（日常業務）。大きく・濃い色で、サブメニューと一目で区別できるようにする */
 const MAIN_BASE =
   "flex min-h-12 items-center justify-center rounded-xl px-5 py-2.5 text-base font-bold shadow-sm transition-colors sm:px-6 sm:text-lg";
 const MAIN_IDLE =
@@ -30,11 +29,12 @@ const MAIN_ACTIVE =
 const ITEM =
   "block w-full rounded-md px-3 py-2 text-left text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800";
 
-export type AppNavPage = "study" | "floor" | "home";
+export type AppNavPage = "study" | "curriculum";
 
 /**
  * 全ページ共通の上部ナビ。
- *  - 左〜中央：メインボタン（タブレット記録 / 記録担当振り分け / 翌日準備 / 今日のカリキュラム表）
+ *  - 左：本日のカリキュラム（振り分け・教材選定）
+ *  - 中央：メインボタン（タブレット記録＝トップ / 翌日準備）
  *  - 右：サブメニュー（マスター・ハグデータ・生徒設定・アセスメントシート）
  * サブメニューのパネルと翌日準備はここで開くので、どのページからでも同じ操作になる。
  */
@@ -64,8 +64,6 @@ export function AppNav({
   const [masterOpen, setMasterOpen] = useState(false);
   const [supportMasterOpen, setSupportMasterOpen] = useState(false);
   const [assessmentOpen, setAssessmentOpen] = useState(false);
-  // 今日のカリキュラム・タブレット表。押した時点の日付で開く（画面を開いたまま日をまたいでも今日になる）
-  const [todaySheet, setTodaySheet] = useState<Date | null>(null);
   const [today] = useState<Date>(() => startOfDay(new Date()));
   const assessmentReady = isSafeHttpUrl(store.assessmentUrl);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -99,33 +97,26 @@ export function AppNav({
         className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-2xl border border-zinc-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900"
       >
         <Link
-          href="/"
-          title="トップ（カリキュラム／タブレットの振り分け）へ"
-          aria-current={active === "home" ? "page" : undefined}
+          href="/curriculum"
+          title="カリキュラム／タブレットの振り分け・教材選定の画面へ"
+          aria-current={active === "curriculum" ? "page" : undefined}
           className={`flex items-center gap-1.5 rounded-xl border-2 px-3 py-2 text-base font-extrabold tracking-tight ${
-            active === "home"
+            active === "curriculum"
               ? "border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-900"
               : "border-zinc-300 text-zinc-800 hover:bg-zinc-100 dark:border-zinc-600 dark:text-zinc-100 dark:hover:bg-zinc-800"
           }`}
         >
-          🏠 {APP_NAME}
+          📅 本日のカリキュラム
         </Link>
 
-        {/* メイン3ボタン（日常業務） */}
+        {/* メインボタン（日常業務） */}
         <div className="flex flex-wrap items-center gap-2">
           <Link
-            href="/study"
+            href="/"
             aria-current={active === "study" ? "page" : undefined}
             className={`${MAIN_BASE} ${active === "study" ? MAIN_ACTIVE : MAIN_IDLE}`}
           >
             📊 タブレット記録
-          </Link>
-          <Link
-            href="/floor"
-            aria-current={active === "floor" ? "page" : undefined}
-            className={`${MAIN_BASE} ${active === "floor" ? MAIN_ACTIVE : MAIN_IDLE}`}
-          >
-            🧭 記録担当振り分け
           </Link>
           <button
             type="button"
@@ -134,14 +125,6 @@ export function AppNav({
             className={`${MAIN_BASE} ${MAIN_IDLE}`}
           >
             📋 翌日準備
-          </button>
-          <button
-            type="button"
-            onClick={() => setTodaySheet(startOfDay(new Date()))}
-            title="今日のカリキュラム・タブレットの表をすぐに開きます（そのまま印刷もできます）"
-            className={`${MAIN_BASE} bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-700 dark:hover:bg-emerald-600`}
-          >
-            🖨 今日のカリキュラム表
           </button>
         </div>
 
@@ -249,17 +232,6 @@ export function AppNav({
         </div>
       </nav>
 
-      {todaySheet && (
-        <DayPrintSheet
-          store={store}
-          date={todaySheet}
-          onClose={() => setTodaySheet(null)}
-          onPrep={() => {
-            setTodaySheet(null);
-            setPrep(true);
-          }}
-        />
-      )}
       {prep && <PrepDialog store={store} today={today} onClose={() => setPrep(false)} />}
       {settingsOpen && (
         <StudentSettingsPanel

@@ -1,12 +1,6 @@
-import { AuthProvider } from "@/app/components/AuthProvider";
-import { StudyDashboard } from "@/app/components/StudyDashboard";
+import { redirect } from "next/navigation";
 
-export default function StudyPage() {
-  return (
-    <main className="min-h-screen bg-zinc-50 dark:bg-zinc-950">
-      <AuthProvider>
-        <StudyDashboard />
-      </AuthProvider>
-    </main>
-  );
+/** 旧URL。トップ（タブレット記録）へ移動する */
+export default function Page() {
+  redirect("/");
 }
