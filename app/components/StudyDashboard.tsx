@@ -32,10 +32,43 @@ interface StudyEvent {
   seq: number | null;
 }
 
+const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"] as const;
+
 function startOfToday(): Date {
   const d = new Date();
   d.setHours(0, 0, 0, 0);
   return d;
+}
+
+/**
+ * その週の月曜 0:00。
+ * 記録は月曜はじまりの1週間ぶんを画面に出し、月曜になると新しい週に切り替わる
+ * （前の週の分は画面に出なくなる。データそのものは消さない）。
+ */
+function startOfWeekMonday(date: Date): Date {
+  const d = new Date(date);
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return d;
+}
+
+/** Date → "YYYY-MM-DD"（端末の時刻基準） */
+function dayKey(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+    d.getDate()
+  ).padStart(2, "0")}`;
+}
+
+/** "YYYY-MM-DD" → その日の 0:00 */
+function fromDayKey(key: string): Date {
+  const [y, m, d] = key.split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+
+/** "11/24(月)" の形 */
+function dayLabel(key: string): string {
+  const d = fromDayKey(key);
+  return `${d.getMonth() + 1}/${d.getDate()}(${WEEKDAYS[d.getDay()]})`;
 }
 
 function fmtDateTime(d: Date | null): string {
@@ -68,23 +101,124 @@ function normalizeName(s: string): string {
   return s.replace(/[\s　]/g, "");
 }
 
+/**
+ * 結果（finish）で、実在の生徒のものだけ。
+ *
+ * 同じ内容が複数並ぶことがある。タブレットに拡張機能・ユーザースクリプト・
+ * ブックマークレットが同時に入っていると、それぞれが同じ結果を送るため。
+ * 受信API側でも1件にまとめるようにしたが、それ以前に届いたぶんが残るので
+ * 表示側でも「同じ生徒・同じ教材・同じ点数」が近い時刻に並んだら1件にする。
+ */
+function dedupeFinishes(events: StudyEvent[]): StudyEvent[] {
+  const list = events.filter((e) => e.type === "finish" && isRealStudent(e));
+  const seen = new Set<string>();
+  return list.filter((e) => {
+    // ブリッジが付けた固有番号があれば、それだけで判定する。
+    // 内容で比べると「同じ教材・同じ点数の2回目」を重複と誤判定して隠してしまい、
+    // 8問やったのに7問に見えることがあった。
+    // 固有番号が無い古い記録のためだけに、内容での比較を残してある。
+    const key = e.eventId
+      ? "id:" + e.eventId
+      : [
+          nameOf(e),
+          e.title ?? "",
+          e.score ?? "",
+          e.cumulative ?? "",
+          e.average ?? "",
+          e.max ?? "",
+          e.studyDate ?? "",
+        ].join("|");
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/** 記録をCSVにしてダウンロードする */
+function downloadCsv(records: StudyEvent[], fileName: string) {
+  const header = [
+    "実施日",
+    "生徒名",
+    "タイトル",
+    "点数",
+    "平均点",
+    "最高点",
+    "累計ポイント",
+    "受信時刻",
+  ];
+  const rows = records.map((e) => [
+    e.studyDate ?? "",
+    nameOf(e),
+    e.title ?? "",
+    e.score ?? "",
+    e.average ?? "",
+    e.max ?? "",
+    e.cumulative ?? "",
+    e.receivedAt ? e.receivedAt.toLocaleString("ja-JP") : "",
+  ]);
+  const csv = [header, ...rows]
+    .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(","))
+    .join("\r\n");
+  const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = fileName;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
 export function StudyDashboard() {
   const store = useAttendanceStore();
-  const [events, setEvents] = useState<StudyEvent[]>([]);
+  const [weekEvents, setWeekEvents] = useState<StudyEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [showRaw, setShowRaw] = useState(false);
 
+  // 今日の日付。開きっぱなしでも日付・週が変わるよう、1分ごとに確かめる
+  const [todayKey, setTodayKey] = useState(() => dayKey(startOfToday()));
+  useEffect(() => {
+    const t = setInterval(() => {
+      const k = dayKey(startOfToday());
+      setTodayKey((prev) => (prev === k ? prev : k));
+    }, 60_000);
+    return () => clearInterval(t);
+  }, []);
+  const weekStartKey = useMemo(
+    () => dayKey(startOfWeekMonday(fromDayKey(todayKey))),
+    [todayKey]
+  );
+
+  // 見ている日。選んでいなければ今日（日付が変わったら自動で今日に追従）
+  const [pickedDay, setPickedDay] = useState<string | null>(null);
+  const selectedDay =
+    pickedDay && pickedDay >= weekStartKey && pickedDay <= todayKey
+      ? pickedDay
+      : todayKey;
+  const isToday = selectedDay === todayKey;
+  const dayWord = isToday ? "本日" : dayLabel(selectedDay);
+
+  // 今週の月曜〜今日
+  const weekDays = useMemo(() => {
+    const out: string[] = [];
+    const d = fromDayKey(weekStartKey);
+    while (dayKey(d) <= todayKey) {
+      out.push(dayKey(d));
+      d.setDate(d.getDate() + 1);
+    }
+    return out;
+  }, [weekStartKey, todayKey]);
+
+  // 今週（月曜0時以降）の分を読む。週が変わると読み直す
   useEffect(() => {
     const q = query(
       collection(db, "studyEvents"),
-      where("receivedAt", ">=", Timestamp.fromDate(startOfToday())),
+      where("receivedAt", ">=", Timestamp.fromDate(fromDayKey(weekStartKey))),
       orderBy("receivedAt", "desc")
     );
     const unsub = onSnapshot(
       q,
       (snap) => {
-        setEvents(
+        setWeekEvents(
           snap.docs.map((doc) => {
             const d = doc.data() as DocumentData;
             return {
@@ -115,38 +249,30 @@ export function StudyDashboard() {
       }
     );
     return () => unsub();
-  }, []);
+  }, [weekStartKey]);
 
-  // 結果（finish）で、実在の生徒のものだけ。
-  //
-  // 同じ内容が複数並ぶことがある。タブレットに拡張機能・ユーザースクリプト・
-  // ブックマークレットが同時に入っていると、それぞれが同じ結果を送るため。
-  // 受信API側でも1件にまとめるようにしたが、それ以前に届いたぶんが残るので
-  // 表示側でも「同じ生徒・同じ教材・同じ点数」が近い時刻に並んだら1件にする。
-  const realFinishes = useMemo(() => {
-    const list = events.filter((e) => e.type === "finish" && isRealStudent(e));
-    const seen = new Set<string>();
-    return list.filter((e) => {
-      // ブリッジが付けた固有番号があれば、それだけで判定する。
-      // 内容で比べると「同じ教材・同じ点数の2回目」を重複と誤判定して隠してしまい、
-      // 8問やったのに7問に見えることがあった。
-      // 固有番号が無い古い記録のためだけに、内容での比較を残してある。
-      const key = e.eventId
-        ? "id:" + e.eventId
-        : [
-            nameOf(e),
-            e.title ?? "",
-            e.score ?? "",
-            e.cumulative ?? "",
-            e.average ?? "",
-            e.max ?? "",
-            e.studyDate ?? "",
-          ].join("|");
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-  }, [events]);
+  // 選んだ日の分だけ（以下の集計・表示はすべてこの日が対象）
+  const events = useMemo(
+    () =>
+      weekEvents.filter(
+        (e) => e.receivedAt && dayKey(e.receivedAt) === selectedDay
+      ),
+    [weekEvents, selectedDay]
+  );
+
+  const realFinishes = useMemo(() => dedupeFinishes(events), [events]);
+  const weekFinishes = useMemo(() => dedupeFinishes(weekEvents), [weekEvents]);
+
+  // 曜日ボタンに出す、その日の記録数
+  const finishCountByDay = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const e of weekFinishes) {
+      if (!e.receivedAt) continue;
+      const k = dayKey(e.receivedAt);
+      map.set(k, (map.get(k) ?? 0) + 1);
+    }
+    return map;
+  }, [weekFinishes]);
 
   // 生徒名で束ねる（各生徒＝やった順＝古い→新しい、生徒の並びは最近やった順）
   const groups = useMemo(() => {
@@ -171,9 +297,8 @@ export function StudyDashboard() {
     return arr;
   }, [realFinishes]);
 
-  // 除外された件数（生徒名が取れなかった＝番号などの記録）
   /**
-   * 本日「タブレット」の予定になっている生徒と、実際の記録を突き合わせる。
+   * 選んだ日に「タブレット」の予定になっている生徒と、実際の記録を突き合わせる。
    *
    * タブレットの生徒は brain-program をやるので、記録が無ければ
    * 「やっていない」か「記録が取れていない」のどちらかで、どちらも見逃せない。
@@ -181,7 +306,7 @@ export function StudyDashboard() {
    */
   const tabletCheck = useMemo(() => {
     const planned = store
-      .getForDate(startOfToday())
+      .getForDate(fromDayKey(selectedDay))
       .filter((item) => item.material === "tablet")
       .map((item) => item.student.name);
 
@@ -189,77 +314,92 @@ export function StudyDashboard() {
     const missing = planned.filter((n) => !recorded.has(normalizeName(n)));
 
     return { planned, missing, done: planned.length - missing.length };
-  }, [store, realFinishes]);
+  }, [store, realFinishes, selectedDay]);
 
+  // 除外された件数（生徒名が取れなかった＝番号などの記録）
   const excludedCount = useMemo(
     () => events.filter((e) => e.type === "finish" && !isRealStudent(e)).length,
     [events]
   );
 
-  const downloadCsv = () => {
-    const header = [
-      "実施日",
-      "生徒名",
-      "タイトル",
-      "点数",
-      "平均点",
-      "最高点",
-      "累計ポイント",
-      "受信時刻",
-    ];
-    const rows = realFinishes.map((e) => [
-      e.studyDate ?? "",
-      nameOf(e),
-      e.title ?? "",
-      e.score ?? "",
-      e.average ?? "",
-      e.max ?? "",
-      e.cumulative ?? "",
-      e.receivedAt ? e.receivedAt.toLocaleString("ja-JP") : "",
-    ]);
-    const csv = [header, ...rows]
-      .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(","))
-      .join("\r\n");
-    const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" });
-    const t = new Date();
-    const name = `study_${t.getFullYear()}${String(t.getMonth() + 1).padStart(
-      2,
-      "0"
-    )}${String(t.getDate()).padStart(2, "0")}.csv`;
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = name;
-    a.click();
-    URL.revokeObjectURL(a.href);
-  };
+  const csvDay = () =>
+    downloadCsv(realFinishes, `study_${selectedDay.replace(/-/g, "")}.csv`);
+  const csvWeek = () =>
+    downloadCsv(
+      [...weekFinishes].sort(
+        (a, b) => (a.receivedAt?.getTime() ?? 0) - (b.receivedAt?.getTime() ?? 0)
+      ),
+      `study_week_${weekStartKey.replace(/-/g, "")}.csv`
+    );
 
   return (
     <div className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6">
       <AppNav store={store} active="study" />
-      <header className="mb-6 flex flex-wrap items-start justify-between gap-3">
+      <header className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
-            タブレット記録（本日の学習状況）
+            タブレット記録（{isToday ? "本日" : dayLabel(selectedDay)}の学習状況）
           </h1>
           <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-            brain-program の結果が生徒ごとに自動でまとまります（再読込不要）
+            brain-program の結果が生徒ごとに自動でまとまります（再読込不要）。
+            今週（月曜〜）の記録を見られます。毎週月曜に新しい週に切り替わります。
           </p>
         </div>
         <div className="flex flex-col items-end gap-2">
           <div className="flex flex-wrap justify-end gap-2">
             <button
               type="button"
-              onClick={downloadCsv}
+              onClick={csvDay}
               disabled={realFinishes.length === 0}
               className="rounded-lg bg-zinc-900 px-3 py-2 text-sm font-medium text-white hover:bg-zinc-700 disabled:opacity-40 dark:bg-white dark:text-zinc-900 dark:hover:bg-zinc-200"
             >
-              ↓ 本日の結果をCSV出力
+              ↓ {dayWord}の結果をCSV出力
+            </button>
+            <button
+              type="button"
+              onClick={csvWeek}
+              disabled={weekFinishes.length === 0}
+              className="rounded-lg border border-zinc-300 px-3 py-2 text-sm font-medium hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-800"
+            >
+              ↓ 今週分をCSV出力
             </button>
           </div>
         </div>
       </header>
 
-      {/* 本日タブレット予定の生徒と、実際の記録の突き合わせ */}
+      {/* 今週の日付の切り替え（月曜〜今日） */}
+      <div className="mb-6 flex flex-wrap gap-2" role="tablist" aria-label="記録を見る日">
+        {weekDays.map((k) => {
+          const active = k === selectedDay;
+          const count = finishCountByDay.get(k) ?? 0;
+          return (
+            <button
+              key={k}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setPickedDay(k === todayKey ? null : k)}
+              className={`rounded-lg border px-3 py-2 text-sm font-medium ${
+                active
+                  ? "border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-900"
+                  : "border-zinc-300 hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+              }`}
+            >
+              {k === todayKey ? "今日 " : ""}
+              {dayLabel(k)}
+              <span
+                className={`ml-1.5 text-xs tabular-nums ${
+                  active ? "opacity-80" : "text-zinc-500 dark:text-zinc-400"
+                }`}
+              >
+                {count}件
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* 選んだ日のタブレット予定の生徒と、実際の記録の突き合わせ */}
       {store.hydrated && tabletCheck.planned.length > 0 && (
         <div
           className={`mb-6 rounded-xl border p-4 ${
@@ -275,7 +415,7 @@ export function StudyDashboard() {
                 : "✅ タブレット予定の全員に記録があります"}
             </span>
             <span className="text-xs text-zinc-600 dark:text-zinc-300">
-              本日のタブレット予定 {tabletCheck.planned.length}名 ／ 記録あり{" "}
+              {dayWord}のタブレット予定 {tabletCheck.planned.length}名 ／ 記録あり{" "}
               {tabletCheck.done}名 ／ 記録なし {tabletCheck.missing.length}名
             </span>
           </div>
@@ -303,9 +443,10 @@ export function StudyDashboard() {
       )}
 
       {/* サマリー */}
-      <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3">
+      <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <StatTile label="学習した生徒" value={groups.length} />
-        <StatTile label="本日の記録数" value={realFinishes.length} accent="emerald" />
+        <StatTile label={`${dayWord}の記録数`} value={realFinishes.length} accent="emerald" />
+        <StatTile label="今週の記録数" value={weekFinishes.length} />
         <StatTile label="除外（番号など）" value={excludedCount} accent="muted" />
       </div>
 
@@ -319,7 +460,9 @@ export function StudyDashboard() {
         <p className="py-8 text-center text-sm text-zinc-400">読み込み中…</p>
       ) : groups.length === 0 ? (
         <div className="rounded-xl border border-dashed border-zinc-300 py-12 text-center text-sm text-zinc-400 dark:border-zinc-700">
-          まだ本日の記録はありません。タブレットで学習の結果が出ると、ここに生徒ごとに表示されます。
+          {isToday
+            ? "まだ本日の記録はありません。タブレットで学習の結果が出ると、ここに生徒ごとに表示されます。"
+            : `${dayWord}の記録はありません。`}
         </div>
       ) : (
         <div className="flex flex-col gap-5">
@@ -336,7 +479,7 @@ export function StudyDashboard() {
         </p>
       )}
 
-      {/* 診断：本日届いた全イベント（切り分け用） */}
+      {/* 診断：選んだ日に届いた全イベント（切り分け用） */}
       <div className="mt-8 border-t border-zinc-200 pt-4 dark:border-zinc-800">
         <button
           type="button"
@@ -345,7 +488,7 @@ export function StudyDashboard() {
         >
           {showRaw
             ? "診断を隠す"
-            : `🐞 診断：本日届いた全データを表示（${events.length}件）`}
+            : `🐞 診断：${dayWord}届いた全データを表示（${events.length}件）`}
         </button>
         {showRaw && (
           <div className="mt-3">
@@ -378,7 +521,7 @@ export function StudyDashboard() {
                         colSpan={7}
                         className="px-3 py-4 text-center text-zinc-400"
                       >
-                        本日届いたデータはありません
+                        {dayWord}届いたデータはありません
                       </td>
                     </tr>
                   ) : (
