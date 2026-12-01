@@ -12,7 +12,8 @@
 // 認証: ヘッダー x-api-key が SHIFT_ATTENDANCE_API_KEY と一致すること（/api/absence と同じ合言葉）。
 
 import { getAdminDb } from "@/app/lib/firebaseAdmin";
-import { normalizeName } from "@/app/lib/nameMatch";
+import { normalizeName, buildKnownIndex } from "@/app/lib/nameMatch";
+import { knownNamesInPriorityOrder, type WorkspaceData } from "@/app/lib/studentMerge";
 import { MAX_PRINT_COUNT, type StudentStudy } from "@/app/lib/teachingMaterials";
 
 export const runtime = "nodejs";
@@ -91,19 +92,6 @@ export async function POST(req: Request) {
       }
     }
 
-    // 既にこのアプリが持っている児童名にそろえる（児童名がそのままIDなので、表記ゆれで別人にしない）
-    const known = new Set<string>();
-    for (const key of ["presentByDate", "absentByDate", "transportAdditions", "supportAdditions"]) {
-      const byDate = data[key] as Record<string, string[]> | undefined;
-      for (const list of Object.values(byDate ?? {})) for (const n of list) known.add(n);
-    }
-    for (const n of Object.keys((data.typeById as Record<string, unknown> | undefined) ?? {})) known.add(n);
-    const byNormalized = new Map<string, string>();
-    for (const n of known) {
-      const k = normalizeName(n);
-      if (!byNormalized.has(k)) byNormalized.set(k, n);
-    }
-
     // 届いた生徒の分だけ置き換える（届かなかった生徒の設定は残す）。
     // 以前 json 欄の中に入れていた分があれば、それも引き継ぐ
     let saved: Record<string, StudentStudy> = (data.studentStudy as Record<string, StudentStudy> | undefined) ?? {};
@@ -115,6 +103,10 @@ export async function POST(req: Request) {
         /* 読めなければ届いた分だけで作り直す */
       }
     }
+
+    // 既にこのアプリが持っている児童名にそろえる（児童名がそのままIDなので、表記ゆれで別人にしない）。
+    // 名前が出る全ての場所（出席・送迎アプリの追加・この画面の追加・提供形態・メモ・保存済みのSST設定など）から集める
+    const byNormalized = buildKnownIndex(knownNamesInPriorityOrder({ ...(data as WorkspaceData), studentStudy: saved }));
     const next: Record<string, StudentStudy> = { ...saved };
     const unmatched: string[] = [];
     for (const { name, study } of incoming) {

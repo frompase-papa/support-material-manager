@@ -14,7 +14,8 @@
 // （送迎アプリから出欠を読むときと同じ合言葉を使う）。
 
 import { getAdminDb } from "@/app/lib/firebaseAdmin";
-import { normalizeName } from "@/app/lib/nameMatch";
+import { normalizeName, buildKnownIndex } from "@/app/lib/nameMatch";
+import { knownNamesInPriorityOrder, type WorkspaceData } from "@/app/lib/studentMerge";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -90,17 +91,18 @@ export async function POST(req: Request) {
     }
 
     // 既にこのアプリが持っている児童名にそろえる。
-    // 児童名がそのままIDなので、表記が1文字違うと別人として増えてしまう
-    const known = new Set<string>();
-    for (const key of ["presentByDate", "absentByDate"]) {
-      const byDate = data[key] as Record<string, string[]> | undefined;
-      for (const list of Object.values(byDate ?? {})) for (const n of list) known.add(n);
+    // 児童名がそのままIDなので、表記が1文字違うと別人として増えてしまう。
+    // 以前はHUGの出席データだけから集めていたため、HUGにまだ載っていない子（追加利用など）は
+    // 送迎アプリの名前のまま入り、あとでHUGに載ると別の綴りで二重に名簿へ出ていた。
+    // いまは、送迎アプリの追加・この画面の追加・提供形態・メモなど、名前が出る全ての場所から集める
+    const savedStudy = snap.exists ? snap.get("studentStudy") : null;
+    let studyKeys: Record<string, unknown> = {};
+    if (typeof savedStudy === "string") {
+      try { studyKeys = JSON.parse(savedStudy) as Record<string, unknown>; } catch { /* 読めなければ無視 */ }
     }
-    const byNormalized = new Map<string, string>();
-    for (const n of known) {
-      const k = normalizeName(n);
-      if (!byNormalized.has(k)) byNormalized.set(k, n);
-    }
+    const byNormalized = buildKnownIndex(
+      knownNamesInPriorityOrder({ ...(data as WorkspaceData), studentStudy: { ...((data.studentStudy as object | undefined) ?? {}), ...studyKeys } })
+    );
     const ja = (a: string, b: string) => a.localeCompare(b, "ja");
     const unmatched: string[] = [];
     // 名簿に無い子は、送迎アプリの名前のまま入れる（追加利用の初日など、

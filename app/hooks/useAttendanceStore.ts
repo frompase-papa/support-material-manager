@@ -39,6 +39,8 @@ import {
 } from "@/app/lib/mergeState";
 import { toDateKey } from "@/app/lib/date";
 import type { ParsedMonth } from "@/app/lib/hugImport";
+import { buildKnownIndex, normalizeName } from "@/app/lib/nameMatch";
+import { knownNamesInPriorityOrder, type WorkspaceData } from "@/app/lib/studentMerge";
 
 /** 旧ローカル保存キー（端末→クラウド移行の読み出し元） */
 const LOCAL_BACKUP_KEY = "sm_attendance_v2";
@@ -668,28 +670,46 @@ export function useAttendanceStore(): AttendanceStore {
 
   const importMonth = useCallback((parsed: ParsedMonth): ImportResult => {
     const prefix = monthKey(parsed.year, parsed.month);
+    // 児童名がそのままIDなので、HUGの綴りが既にある綴りと表記だけ違う（スペース・異体字など）と、
+    // 同じ人が名簿に2人出てしまう。送迎アプリから先に来ていた名前や、前の月の綴りなど、
+    // 名簿に既にある綴りと同じ人なら、その綴りに寄せて取り込む（新しい綴りの別人を作らない）
+    const known = buildKnownIndex(
+      knownNamesInPriorityOrder({ ...(currentData as unknown as WorkspaceData), studentStudy })
+    );
+    const mapName = (n: string) => known.get(normalizeName(n)) ?? n;
+    const mapLists = (rec: Record<string, string[]>) => {
+      const out: Record<string, string[]> = {};
+      for (const [k, v] of Object.entries(rec)) out[k] = [...new Set(v.map(mapName))];
+      return out;
+    };
+    const presentMapped = mapLists(parsed.presentByDate);
+    const absentMapped = mapLists(parsed.absentByDate);
+    const studentNames = new Set<string>();
+    for (const list of [...Object.values(presentMapped), ...Object.values(absentMapped)]) {
+      for (const n of list) studentNames.add(n);
+    }
     setPresentByDate((prev) => {
       const next: Record<string, string[]> = {};
       for (const [k, v] of Object.entries(prev)) if (!k.startsWith(prefix)) next[k] = v;
-      for (const [k, v] of Object.entries(parsed.presentByDate)) next[k] = v;
+      for (const [k, v] of Object.entries(presentMapped)) next[k] = v;
       return next;
     });
     setAbsentByDate((prev) => {
       const next: Record<string, string[]> = {};
       for (const [k, v] of Object.entries(prev)) if (!k.startsWith(prefix)) next[k] = v;
-      for (const [k, v] of Object.entries(parsed.absentByDate)) next[k] = v;
+      for (const [k, v] of Object.entries(absentMapped)) next[k] = v;
       return next;
     });
-    const present = Object.values(parsed.presentByDate).reduce(
+    const present = Object.values(presentMapped).reduce(
       (sum, list) => sum + list.length,
       0
     );
     return {
-      days: Object.keys(parsed.presentByDate).length,
+      days: Object.keys(presentMapped).length,
       present,
-      students: parsed.studentNames.length,
+      students: studentNames.size,
     };
-  }, []);
+  }, [currentData, studentStudy]);
 
   const clearMonth = useCallback((year: number, month: number) => {
     const prefix = monthKey(year, month);

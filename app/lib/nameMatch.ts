@@ -19,11 +19,42 @@ const KANJI_NORMALIZE: Record<string, string> = {
   "猪": "猪", "鷗": "鷗", "條": "条", "眞": "真", "靜": "静",
 };
 
-/** 突き合わせ用の形にそろえる（スペースを抜き、異体字をそろえる） */
+/**
+ * 突き合わせ用の形にそろえる（スペースを抜き、異体字をそろえる）。
+ *
+ * ・NFKC … 半角カナ（ﾚｵﾅﾙﾄﾞ）→全角、全角英数→半角など、見た目が同じ別の文字をそろえる
+ * ・スペース（全角・半角・タブ・改行）と、名前の区切りの「・」を抜く
+ * ・長音の仲間（‐ − － など）を「ー」にそろえる（外国名のカタカナの表記ゆれ）
+ * ・漢字の異体字を対応表でそろえる
+ */
 export function normalizeName(name: string): string {
-  return [...name.replace(/[\s　]+/g, "")]
+  return [
+    ...name
+      .normalize("NFKC")
+      .replace(/[\s　]+/g, "")
+      .replace(/[・･·•]/g, "")
+      .replace(/[‐‑‒–—―−－ｰ]/g, "ー"),
+  ]
     .map((ch) => KANJI_NORMALIZE[ch] || ch)
     .join("");
+}
+
+/**
+ * 名前の一覧（どこかに既にある名前）から、突き合わせ用の索引を作る。
+ * 表記が違っても同じ人なら、同じ綴り（先に渡したものが優先）へ寄せられる。
+ *
+ * 児童名がそのままIDなので、名簿に出る綴りは1人につき1つにしなければならない。
+ * 呼び出し側は、「どの名前が既にあるか」をすべての保存場所から集めて渡すこと
+ * （出席・休み・送迎アプリの追加・この画面の追加・提供形態・メモ …）。
+ * 一部の場所だけから集めると、別の場所にしかない綴りと食い違って二重に増える。
+ */
+export function buildKnownIndex(knownInPriorityOrder: Iterable<string>): Map<string, string> {
+  const index = new Map<string, string>();
+  for (const name of knownInPriorityOrder) {
+    const key = normalizeName(name);
+    if (key && !index.has(key)) index.set(key, name);
+  }
+  return index;
 }
 
 export interface NameMapResult {

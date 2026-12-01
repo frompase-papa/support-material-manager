@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   TYPE_OPTIONS,
   type Student,
   type StudentType,
 } from "@/app/lib/students";
 import { MAX_PRINT_COUNT, type StudentStudy } from "@/app/lib/teachingMaterials";
+import { normalizeName } from "@/app/lib/nameMatch";
 
 /**
  * 生徒の提供形態（交互提供 / カリキュラム固定）と、SSTの有無・プリント枚数を変更する設定モーダル。
@@ -38,6 +39,17 @@ export function StudentSettingsPanel({
     const err = await onChangeStudy(studentId, study);
     if (err) setErrors((prev) => ({ ...prev, [studentId]: err }));
   };
+
+  // 表記が少し違うだけの「同じ生徒」が2人以上並んでいないか（児童名がそのままIDのため起きる）。
+  // 隠さずに知らせる。直し方は、整理スクリプト（scripts/merge-duplicate-students.ts）の説明を参照
+  const possibleDuplicates = useMemo(() => {
+    const groups = new Map<string, string[]>();
+    for (const s of students) {
+      const k = normalizeName(s.name);
+      groups.set(k, [...(groups.get(k) ?? []), s.name]);
+    }
+    return [...groups.values()].filter((names) => names.length > 1);
+  }, [students]);
 
   // Esc キーで閉じる
   useEffect(() => {
@@ -77,6 +89,18 @@ export function StudentSettingsPanel({
           「カリキュラム固定」は原則カリキュラムを提供します。
           SSTの有無とプリント枚数もここで変えます。選ぶとすぐ保存され、教材選定・印刷・送迎アプリのカレンダーに反映されます。
         </p>
+
+        {possibleDuplicates.length > 0 && (
+          <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200" role="alert">
+            <p className="font-bold">同じ生徒が、表記の違いで2人出ている可能性があります</p>
+            <ul className="mt-1 list-disc pl-4">
+              {possibleDuplicates.map((names) => (
+                <li key={names.join("|")}>{names.map((n) => `「${n}」`).join(" と ")}</li>
+              ))}
+            </ul>
+            <p className="mt-1">どちらか一方を消さず、そのままにしてください。管理者が、記録を失わないように1人にまとめます。</p>
+          </div>
+        )}
 
         <ul className="flex flex-col gap-3">
           {students.map((s) => (
