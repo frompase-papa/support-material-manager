@@ -25,6 +25,7 @@ export async function GET(req: Request) {
   }
 
   const date = new URL(req.url).searchParams.get("date") ?? "";
+  const workspace = new URL(req.url).searchParams.get("workspace") ?? "default";
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     return Response.json({ ok: false, error: "date must be YYYY-MM-DD" }, { status: 400 });
   }
@@ -32,7 +33,7 @@ export async function GET(req: Request) {
   const base = (process.env.SHIFT_APP_BASE || DEFAULT_BASE).replace(/\/$/, "");
   let res: Response;
   try {
-    res = await fetch(`${base}/api/day-plan?date=${date}`, {
+    res = await fetch(`${base}/api/day-plan?date=${date}&workspace=${encodeURIComponent(workspace)}`, {
       headers: { "x-api-key": key },
       cache: "no-store",
     });

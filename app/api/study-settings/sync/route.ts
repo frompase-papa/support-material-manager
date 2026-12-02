@@ -9,13 +9,13 @@
 //   SHIFT_APP_BASE           … 送迎アプリのURL（未設定なら本番URLを使う）
 
 import { getAdminDb } from "@/app/lib/firebaseAdmin";
+import { parseWorkspace } from "@/app/lib/workspace";
 import type { StudentStudy } from "@/app/lib/teachingMaterials";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const DEFAULT_BASE = "https://shift-manager-self.vercel.app";
-const WORKSPACE_ID = "default";
 
 export async function POST(req: Request) {
   const key = process.env.SHIFT_ATTENDANCE_API_KEY;
@@ -27,10 +27,11 @@ export async function POST(req: Request) {
     return Response.json({ ok: false, error: "server not configured (FIREBASE_SERVICE_ACCOUNT)" }, { status: 500 });
   }
 
-  const body = (await req.json().catch(() => null)) as { names?: unknown } | null;
+  const body = (await req.json().catch(() => null)) as { names?: unknown; workspace?: unknown } | null;
   const names = Array.isArray(body?.names) ? body.names.filter((n): n is string => typeof n === "string") : null;
 
-  const snap = await db.collection("workspace").doc(WORKSPACE_ID).get();
+  const workspace = parseWorkspace(body?.workspace);
+  const snap = await db.collection("workspace").doc(workspace).get();
   const raw = snap.exists ? snap.get("studentStudy") : null;
   let saved: Record<string, StudentStudy> = {};
   if (typeof raw === "string" && raw) {
@@ -50,7 +51,7 @@ export async function POST(req: Request) {
     const res = await fetch(`${base}/api/study-settings`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-api-key": key },
-      body: JSON.stringify({ children }),
+      body: JSON.stringify({ children, workspace }),
       cache: "no-store",
     });
     const json = await res.json().catch(() => null);

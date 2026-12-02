@@ -25,7 +25,7 @@ export async function POST(req: Request) {
     if (!customToken) {
       return Response.json({ ok: false, error: "server not configured (FIREBASE_SERVICE_ACCOUNT)" }, { status: 503 });
     }
-    return Response.json({ ok: true, customToken });
+    return Response.json({ ok: true, customToken, workspace: claims.workspace, workspaceName: claims.workspaceName });
   } catch (e) {
     // 失敗しても画面は「メールアドレスでログイン」へ案内できるよう、理由をJSONで返す
     console.error("[sso] ログイン用トークンを作れませんでした", e);

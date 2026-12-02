@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import type { AttendanceStore } from "@/app/hooks/useAttendanceStore";
 import { useAuth } from "@/app/components/AuthProvider";
@@ -14,6 +14,7 @@ import {
   isSafeHttpUrl,
 } from "@/app/components/AssessmentSheetPanel";
 import { startOfDay } from "@/app/lib/date";
+import { getWorkspaceName } from "@/app/lib/firebase";
 
 export const APP_NAME = "支援アプリ";
 
@@ -55,6 +56,8 @@ export function AppNav({
   importDefaultMonth?: number;
 }) {
   const { user, signOut } = useAuth();
+  // 教室名はこのブラウザに記録したもの。サーバーの描画では空にして、ずれないようにする
+  const workspaceName = useSyncExternalStore(() => () => {}, getWorkspaceName, () => "");
   const [menuOpen, setMenuOpen] = useState(false);
   const [innerPrep, setInnerPrep] = useState(false);
   const prep = prepOpen ?? innerPrep;
@@ -130,6 +133,11 @@ export function AppNav({
 
         {/* 右側：サブメニュー（設定・マスター・取り込み） */}
         <div className="ml-auto flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+          {workspaceName && (
+            <span className="rounded bg-zinc-100 px-2 py-0.5 font-medium text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200" title="いま開いている教室のデータです">
+              {workspaceName}
+            </span>
+          )}
           {user?.email && (
             <span className="hidden max-w-[160px] truncate md:inline" title={user.email}>
               {user.email}

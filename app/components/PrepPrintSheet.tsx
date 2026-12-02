@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import type { AttendanceStore } from "@/app/hooks/useAttendanceStore";
 import { formatFullDate, toDateKey } from "@/app/lib/date";
 import { normalizeName } from "@/app/lib/nameMatch";
+import { getWorkspaceId } from "@/app/lib/firebase";
 import { PrintNavBar } from "@/app/components/PrintNavBar";
 
 /**
@@ -71,7 +72,7 @@ export function PrepPrintPage({
   useEffect(() => {
     if (kind !== "leave") return;
     let cancelled = false;
-    fetch(`/api/day-plan?date=${dateKey}`, { cache: "no-store" })
+    fetch(`/api/day-plan?date=${dateKey}&workspace=${encodeURIComponent(getWorkspaceId())}`, { cache: "no-store" })
       .then(async (res) => {
         const json = await res.json().catch(() => null);
         if (cancelled) return;

@@ -15,11 +15,10 @@
 
 import { getAdminDb } from "@/app/lib/firebaseAdmin";
 import { normalizeName } from "@/app/lib/nameMatch";
+import { parseWorkspace } from "@/app/lib/workspace";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-const WORKSPACE_ID = "default";
 
 const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -53,7 +52,7 @@ export async function POST(req: Request) {
   }
 
   const body = (await req.json().catch(() => null)) as
-    | { date?: string; absentNames?: unknown; presentNames?: unknown }
+    | { date?: string; workspace?: unknown; absentNames?: unknown; presentNames?: unknown }
     | null;
   const date = typeof body?.date === "string" ? body.date : "";
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
@@ -75,7 +74,7 @@ export async function POST(req: Request) {
     );
   }
 
-  const ref = db.collection("workspace").doc(WORKSPACE_ID);
+  const ref = db.collection("workspace").doc(parseWorkspace(body?.workspace));
   const result = await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     let data: Record<string, unknown> = {};

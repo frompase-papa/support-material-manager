@@ -7,7 +7,7 @@ import {
   runTransaction,
   serverTimestamp,
 } from "firebase/firestore";
-import { db, WORKSPACE_ID } from "@/app/lib/firebase";
+import { db, getWorkspaceId } from "@/app/lib/firebase";
 import {
   DEFAULT_STUDENT_TYPE,
   colorForName,
@@ -227,7 +227,7 @@ export function useAttendanceStore(): AttendanceStore {
 
   // Firestore からリアルタイム購読（他PCの変更も自動反映）
   useEffect(() => {
-    const ref = doc(db, "workspace", WORKSPACE_ID);
+    const ref = doc(db, "workspace", getWorkspaceId());
     const unsub = onSnapshot(
       ref,
       { includeMetadataChanges: true },
@@ -344,7 +344,7 @@ export function useAttendanceStore(): AttendanceStore {
     const seq = ++saveSeqRef.current;
     saveTimerRef.current = setTimeout(() => {
       const localData = currentData;
-      const ref = doc(db, "workspace", WORKSPACE_ID);
+      const ref = doc(db, "workspace", getWorkspaceId());
       // トランザクションで「今のクラウドの最新」を読んでから安全にマージして書く。
       runTransaction(db, async (tx) => {
         const snap = await tx.get(ref);
@@ -577,7 +577,7 @@ export function useAttendanceStore(): AttendanceStore {
     const before = studentStudy;
     setStudentStudy((prev) => ({ ...prev, [studentId]: next }));
     try {
-      const ref = doc(db, "workspace", WORKSPACE_ID);
+      const ref = doc(db, "workspace", getWorkspaceId());
       await runTransaction(db, async (tx) => {
         const snap = await tx.get(ref);
         const raw = snap.exists() ? snap.data().studentStudy : undefined;
@@ -592,7 +592,7 @@ export function useAttendanceStore(): AttendanceStore {
     fetch("/api/study-settings/sync", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ names: [studentId] }),
+      body: JSON.stringify({ names: [studentId], workspace: getWorkspaceId() }),
     }).catch(() => {
       /* 送迎アプリへの連絡が失敗しても、ここでの保存は済んでいる */
     });

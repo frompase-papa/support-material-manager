@@ -7,7 +7,7 @@
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-export type SsoClaims = { staffId: string; name: string };
+export type SsoClaims = { staffId: string; name: string; workspace: string; workspaceName: string };
 
 export function verifySsoToken(token: string): SsoClaims | null {
   const [body, mac] = token.split(".");
@@ -26,10 +26,12 @@ export function verifySsoToken(token: string): SsoClaims | null {
   if (!signedOk) return null;
 
   try {
-    const p = JSON.parse(Buffer.from(body, "base64url").toString()) as { a?: string; s?: string; n?: string; e?: number };
+    const p = JSON.parse(Buffer.from(body, "base64url").toString()) as { a?: string; s?: string; n?: string; w?: string; wn?: string; e?: number };
     if (p.a !== "support" || !p.s || typeof p.e !== "number") return null;
     if (p.e < Math.floor(Date.now() / 1000)) return null; // 1分を過ぎた通行証は使えない
-    return { staffId: p.s, name: p.n ?? "" };
+    // 教室の指定が無い通行証（古い送迎アプリ）は、これまでどおり最初の教室の置き場
+    const workspace = p.w && /^[A-Za-z0-9_-]{1,60}$/.test(p.w) ? p.w : "default";
+    return { staffId: p.s, name: p.n ?? "", workspace, workspaceName: workspace === "default" && !p.w ? "" : (p.wn ?? "") };
   } catch {
     return null;
   }

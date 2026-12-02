@@ -13,12 +13,11 @@
 
 import { getAdminDb } from "@/app/lib/firebaseAdmin";
 import { normalizeName } from "@/app/lib/nameMatch";
+import { parseWorkspace } from "@/app/lib/workspace";
 import { MAX_PRINT_COUNT, type StudentStudy } from "@/app/lib/teachingMaterials";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-const WORKSPACE_ID = "default";
 
 const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -51,7 +50,7 @@ export async function POST(req: Request) {
     return Response.json({ ok: false, error: "unauthorized" }, { status: 401, headers: CORS_HEADERS });
   }
 
-  const body = (await req.json().catch(() => null)) as { children?: unknown } | null;
+  const body = (await req.json().catch(() => null)) as { children?: unknown; workspace?: unknown } | null;
   if (!Array.isArray(body?.children)) {
     return Response.json({ ok: false, error: "children must be an array" }, { status: 400, headers: CORS_HEADERS });
   }
@@ -77,7 +76,7 @@ export async function POST(req: Request) {
     );
   }
 
-  const ref = db.collection("workspace").doc(WORKSPACE_ID);
+  const ref = db.collection("workspace").doc(parseWorkspace(body.workspace));
   const result = await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     let data: Record<string, unknown> = {};

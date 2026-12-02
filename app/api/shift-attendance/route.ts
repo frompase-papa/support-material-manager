@@ -30,6 +30,7 @@ export async function GET(req: Request) {
   }
 
   const month = new URL(req.url).searchParams.get("month") ?? "";
+  const workspace = new URL(req.url).searchParams.get("workspace") ?? "default";
   if (!/^\d{4}-\d{2}$/.test(month)) {
     return Response.json({ ok: false, error: "month must be YYYY-MM" }, { status: 400 });
   }
@@ -37,7 +38,7 @@ export async function GET(req: Request) {
   const base = (process.env.SHIFT_APP_BASE || DEFAULT_BASE).replace(/\/$/, "");
   let res: Response;
   try {
-    res = await fetch(`${base}/api/attendance?month=${month}`, {
+    res = await fetch(`${base}/api/attendance?month=${month}&workspace=${encodeURIComponent(workspace)}`, {
       headers: { "x-api-key": key },
       cache: "no-store",
     });
