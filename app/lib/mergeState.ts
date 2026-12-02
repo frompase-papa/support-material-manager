@@ -68,6 +68,11 @@ export interface PersistedState {
   floorRecorders?: Record<string, string>;
   /** 記録をしない職員（ドライバー・パートなど）の名前。日付に関係なく続く設定 */
   floorNonRecorders?: string[];
+  /**
+   * 「生徒設定」で削除した生徒の名前。重複して出てくる生徒を消すために使う。
+   * 月の取込み直しや送迎アプリの同期で同じ名前が戻ってきても出さない。
+   */
+  hiddenStudents?: string[];
 }
 
 
@@ -128,5 +133,6 @@ export function mergePreferNonEmpty(
     supportAdditions: pick(local.supportAdditions ?? {}, cloud.supportAdditions),
     floorRecorders: pick(local.floorRecorders ?? {}, cloud.floorRecorders),
     floorNonRecorders: pick(local.floorNonRecorders ?? [], cloud.floorNonRecorders),
+    hiddenStudents: pick(local.hiddenStudents ?? [], cloud.hiddenStudents),
   };
 }

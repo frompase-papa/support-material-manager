@@ -248,6 +248,9 @@ export function AppNav({
           students={store.students}
           onChangeType={store.setStudentType}
           onChangeStudy={store.setStudy}
+          onDelete={store.deleteStudent}
+          hiddenStudents={store.hiddenStudents}
+          onRestore={store.restoreStudent}
           onClose={() => setSettingsOpen(false)}
         />
       )}

@@ -88,6 +88,12 @@ export interface AttendanceStore {
   getUnattendedStudents: (date: Date) => Student[];
 
   setStudentType: (studentId: string, type: StudentType) => void;
+  /** 重複などの生徒を一覧から削除する（出席・休みからも外す。同じ名前が取込みで戻っても出さない） */
+  deleteStudent: (studentId: string) => void;
+  /** 削除した生徒の名前 */
+  hiddenStudents: string[];
+  /** 削除した生徒を元に戻す */
+  restoreStudent: (studentId: string) => void;
   /** 生徒のSSTの有無・プリント枚数（生徒設定で決める。未設定なら「SSTあり・3枚」） */
   getStudy: (studentId: string) => StudentStudy;
   /** その生徒のSST・枚数が設定済みか（未設定なら getStudy は既定の「SSTあり・3枚」） */
@@ -192,6 +198,7 @@ export function useAttendanceStore(): AttendanceStore {
   const [floorRecorders, setFloorRecorders] = useState<Record<string, string>>({});
 
   const [nonRecorders, setNonRecorders] = useState<string[]>([]);
+  const [hiddenStudents, setHiddenStudents] = useState<string[]>([]);
 
   const clientIdRef = useRef<string>("");
   if (!clientIdRef.current) clientIdRef.current = makeClientId();
@@ -223,6 +230,7 @@ export function useAttendanceStore(): AttendanceStore {
     setSupportAssignments(d.supportAssignments ?? {});
     setFloorRecorders(d.floorRecorders ?? {});
     setNonRecorders(d.floorNonRecorders ?? []);
+    setHiddenStudents(d.hiddenStudents ?? []);
   }, []);
 
   // Firestore からリアルタイム購読（他PCの変更も自動反映）
@@ -310,6 +318,7 @@ export function useAttendanceStore(): AttendanceStore {
       supportAdditions,
       floorRecorders,
       floorNonRecorders: nonRecorders,
+      hiddenStudents,
     }),
     [
       typeById,
@@ -328,6 +337,7 @@ export function useAttendanceStore(): AttendanceStore {
       supportAdditions,
       floorRecorders,
       nonRecorders,
+      hiddenStudents,
     ]
   );
 
@@ -459,6 +469,8 @@ export function useAttendanceStore(): AttendanceStore {
     }
   }, []);
 
+  const hiddenSet = useMemo(() => new Set(hiddenStudents), [hiddenStudents]);
+
   const students = useMemo<Student[]>(() => {
     const names = new Set<string>();
     for (const list of Object.values(presentByDate)) list.forEach((n) => names.add(n));
@@ -469,6 +481,7 @@ export function useAttendanceStore(): AttendanceStore {
     Object.keys(typeById).forEach((n) => names.add(n));
 
     return [...names]
+      .filter((n) => !hiddenSet.has(n))
       .sort((a, b) => a.localeCompare(b, "ja"))
       .map((name) => ({
         id: name,
@@ -476,7 +489,7 @@ export function useAttendanceStore(): AttendanceStore {
         type: typeById[name] ?? DEFAULT_STUDENT_TYPE,
         color: colorForName(name),
       }));
-  }, [presentByDate, absentByDate, transportAdditions, supportAdditions, typeById]);
+  }, [presentByDate, absentByDate, transportAdditions, supportAdditions, typeById, hiddenSet]);
 
   // 出席は「月のカレンダー取込 ＋ 送迎アプリの来る子 − 送迎アプリの休みの子」に、
   // この画面での操作（休み／出席を追加）を重ねたもの。この画面での操作が最優先
@@ -499,12 +512,12 @@ export function useAttendanceStore(): AttendanceStore {
         ...added,
       ]);
       for (const id of ids) {
-        if (off.has(id)) continue;
+        if (off.has(id) || hiddenSet.has(id)) continue;
         recs.push({ id: makeRecordId(id, dateKey), studentId: id, date: dateKey });
       }
     }
     return recs;
-  }, [presentByDate, transportAdditions, transportAbsences, supportAdditions, supportAbsences]);
+  }, [presentByDate, transportAdditions, transportAbsences, supportAdditions, supportAbsences, hiddenSet]);
 
   const resolved = useMemo(
     () => resolveAttendance(students, records, overrides),
@@ -542,9 +555,9 @@ export function useAttendanceStore(): AttendanceStore {
         ...(transportAbsences[key] ?? []),
         ...(supportAbsences[key] ?? []),
       ]);
-      return [...all].filter((n) => !present.has(n)).sort((a, b) => a.localeCompare(b, "ja"));
+      return [...all].filter((n) => !present.has(n) && !hiddenSet.has(n)).sort((a, b) => a.localeCompare(b, "ja"));
     },
-    [records, absentByDate, transportAbsences, supportAbsences]
+    [records, absentByDate, transportAbsences, supportAbsences, hiddenSet]
   );
 
   const countPendingOnDate = useCallback(
@@ -564,6 +577,13 @@ export function useAttendanceStore(): AttendanceStore {
 
   const setStudentType = useCallback((studentId: string, type: StudentType) => {
     setTypeById((prev) => ({ ...prev, [studentId]: type }));
+  }, []);
+
+  const deleteStudent = useCallback((studentId: string) => {
+    setHiddenStudents((prev) => (prev.includes(studentId) ? prev : [...prev, studentId]));
+  }, []);
+  const restoreStudent = useCallback((studentId: string) => {
+    setHiddenStudents((prev) => prev.filter((n) => n !== studentId));
   }, []);
 
   // SST・枚数の保存。json 欄の保存（まとめて書き直す仕組み）には乗せず、studentStudy 欄の
@@ -936,6 +956,9 @@ export function useAttendanceStore(): AttendanceStore {
     countPendingOnDate,
     getUnattendedStudents,
     setStudentType,
+    deleteStudent,
+    hiddenStudents,
+    restoreStudent,
     getStudy: (studentId: string) => studyOf(studentStudy, studentId),
     hasStudySetting: (studentId: string) => studentId in studentStudy,
     setStudy,

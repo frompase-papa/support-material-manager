@@ -18,6 +18,9 @@ export function StudentSettingsPanel({
   hasStudySetting,
   onChangeType,
   onChangeStudy,
+  onDelete,
+  hiddenStudents,
+  onRestore,
   onClose,
 }: {
   students: Student[];
@@ -25,6 +28,9 @@ export function StudentSettingsPanel({
   hasStudySetting: (studentId: string) => boolean;
   onChangeType: (studentId: string, type: StudentType) => void;
   onChangeStudy: (studentId: string, study: StudentStudy) => Promise<string | null>;
+  onDelete: (studentId: string) => void;
+  hiddenStudents: string[];
+  onRestore: (studentId: string) => void;
   onClose: () => void;
 }) {
   // 保存に失敗したときのメッセージ（生徒ごと）
@@ -142,10 +148,44 @@ export function StudentSettingsPanel({
                   );
                 })}
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      `「${s.name}」を生徒の一覧から削除します。\n（重複している生徒を消す用です。出席の記録や休みの表示からも外れ、月の取込みをやり直しても出てきません。下の「削除した生徒」から元に戻せます）\n\nよろしいですか？`
+                    )
+                  )
+                    onDelete(s.id);
+                }}
+                className="ml-auto rounded-md border border-red-200 px-2 py-1 text-xs text-red-600 hover:bg-red-50 dark:border-red-900 dark:hover:bg-red-950"
+              >
+                削除
+              </button>
               {errors[s.id] && <p className="w-full text-xs text-red-600">{errors[s.id]}</p>}
             </li>
           ))}
         </ul>
+
+        {hiddenStudents.length > 0 && (
+          <div className="mt-5 border-t border-zinc-200 pt-4 dark:border-zinc-800">
+            <h3 className="mb-2 text-sm font-bold">削除した生徒</h3>
+            <ul className="flex flex-col gap-2">
+              {hiddenStudents.map((name) => (
+                <li key={name} className="flex items-center justify-between text-sm">
+                  <span className="text-zinc-500">{name}</span>
+                  <button
+                    type="button"
+                    onClick={() => onRestore(name)}
+                    className="rounded-md border border-zinc-300 px-2 py-1 text-xs hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                  >
+                    元に戻す
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         <div className="mt-5 text-right">
           <button
