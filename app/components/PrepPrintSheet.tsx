@@ -11,14 +11,13 @@ import { PrintNavBar } from "@/app/components/PrintNavBar";
 /**
  * 翌日準備のホワイトボード用シート（A4横1枚）。
  *   snack  … おやつ確認表（その日来る全員の名前。「済」「OT」は印刷後に手で貼る）
- *   leave  … 17じ／18じ表（帰りの送り出発時刻ごと。苗字は漢字・名前はひらがな）
- *   bottle … 水筒の名前一覧（送りの時刻が16:30の子と17:30の子を、見出しで分けて並べる）
+ *   leave  … 水筒チェック表（帰りの送り出発時刻ごと。苗字は漢字・名前はひらがな）
  *
  * 印刷の仕組み（body直下に出す・用紙サイズ）は DayPrintSheet と同じ。
  * globals.css の #day-print-portal / #day-print-sheet をそのまま使う。
  */
 
-export type PrepKind = "snack" | "leave" | "bottle";
+export type PrepKind = "snack" | "leave";
 
 type PlanChild = { name: string; furigana: string; leaveTime: string | null };
 
@@ -26,16 +25,10 @@ type PlanChild = { name: string; furigana: string; leaveTime: string | null };
 const SHEET_W_MM = 281;
 const SHEET_H_MM = 193;
 
-/** 水筒表の見出しにする送りの時刻 */
-const BOTTLE_TIMES = ["16:30", "17:30"];
-
-/** "6:30" → "06:30" にそろえて比べやすくする */
-const padTime = (t: string) => t.replace(/^(\d):/, "0$1:");
 
 export const PREP_TITLE: Record<PrepKind, string> = {
   snack: "おやつ確認表",
-  leave: "帰りの送り出発（17じ・18じ）",
-  bottle: "水筒の名前一覧",
+  leave: "水筒チェック表",
 };
 
 // 時刻の列の見出し色（17じ=ピンク、18じ=青 の見慣れた並びに合わせる）
@@ -123,19 +116,6 @@ export function PrepPrintPage({
     const byTime = (a: PlanChild, b: PlanChild) =>
       (a.leaveTime ?? "").localeCompare(b.leaveTime ?? "") || ja(a.furigana || a.name, b.furigana || b.name);
 
-    // 水筒表：16:30 と 17:30 を必ず2列で出す（見出しで分ける）。他の時刻の子は取りこぼさないよう最後の列に
-    if (kind === "bottle") {
-      const cols = BOTTLE_TIMES.map((t) => ({
-        label: `${t} 送り`,
-        kids: visiblePlan.filter((c) => c.leaveTime && padTime(c.leaveTime) === t).sort(byTime),
-        showTime: false,
-      }));
-      const others = visiblePlan
-        .filter((c) => !c.leaveTime || !BOTTLE_TIMES.includes(padTime(c.leaveTime)))
-        .sort(byTime);
-      return others.length > 0 ? [...cols, { label: "その他の時刻", kids: others, showTime: true }] : cols;
-    }
-
     const byHour = new Map<string, PlanChild[]>();
     for (const c of visiblePlan) {
       const h = c.leaveTime ? String(Number(c.leaveTime.split(":")[0])) : "";
@@ -209,9 +189,6 @@ export function PrepPrintPage({
                     style={{ backgroundColor: COLUMN_COLORS[i % COLUMN_COLORS.length] }}
                   >
                     {col.label}
-                    {kind === "bottle" && (
-                      <span className="ml-3 text-[14pt] font-semibold">{col.kids.length}名</span>
-                    )}
                   </h2>
                   <ul
                     className="grid min-h-0 flex-1"

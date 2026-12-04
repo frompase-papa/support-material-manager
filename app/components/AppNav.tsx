@@ -124,7 +124,7 @@ export function AppNav({
           <button
             type="button"
             onClick={() => setPrep(true)}
-            title="おやつ・カリキュラム／タブレット・17じ18じの3枚を準備します"
+            title="おやつ・カリキュラム／タブレット・水筒チェックの3枚を準備します"
             className={`${MAIN_BASE} ${MAIN_IDLE}`}
           >
             📋 翌日準備

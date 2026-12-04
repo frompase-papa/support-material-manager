@@ -12,16 +12,15 @@ export type PrepSheetKind = PrepKind | "curriculum";
 export const PREP_KIND_LABEL: Record<PrepSheetKind, string> = {
   snack: "おやつ確認表",
   curriculum: "カリキュラム・タブレット",
-  leave: "17じ／18じ表",
-  bottle: "水筒の名前一覧",
+  leave: "水筒チェック表",
 };
 
 /** 表示・印刷の順番（日付ごとに、この順で並べる） */
-export const PREP_KIND_ORDER: PrepSheetKind[] = ["snack", "curriculum", "leave", "bottle"];
+export const PREP_KIND_ORDER: PrepSheetKind[] = ["snack", "curriculum", "leave"];
 
 /**
  * 選んだ日付 × 選んだ種類を、A4横1枚ずつ続けて並べる（まとめて印刷）。
- * 日付ごとに おやつ → カリキュラム・タブレット → 17じ/18じ → 水筒 の順。
+ * 日付ごとに おやつ → カリキュラム・タブレット → 水筒チェック表 の順。
  * 印刷の仕組み（body直下・用紙サイズ・改ページ）は1日ぶんと同じ。
  */
 export function PrepBatchSheet({
