@@ -61,17 +61,6 @@ body {
     padding: 0 !important;
   }
 
-  /* 当日シートだけ A3 横（名前付きページで週シートのA4と共存させる） */
-  @page a3day {
-    size: A3 landscape;
-    margin: 10mm;
-  }
-
-  #day-print-sheet,
-  .day-print-sheet {
-    page: a3day;
-  }
-
   /* まとめて印刷：1日・1種類ごとに必ず新しい用紙へ（最後の1枚の後は白紙を出さない） */
   .day-print-batch-item:not(:last-child) {
     break-after: page;

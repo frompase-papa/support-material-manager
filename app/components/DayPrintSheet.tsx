@@ -12,20 +12,20 @@ import {
 } from "@/app/lib/teachingMaterials";
 
 /**
- * A3横（420×297mm）から余白10mmを引いた印刷可能領域。
+ * A4横（297×210mm）から余白8mmを引いた印刷可能領域。
  * 高さは端数で2枚目に送られないよう1mmだけ余裕を持たせている。
  */
-const SHEET_W_MM = 400;
-const SHEET_H_MM = 276;
+const SHEET_W_MM = 281;
+const SHEET_H_MM = 193;
 
 const MIN_SCALE = 0.4;
-const MAX_SCALE = 2.2;
+const MAX_SCALE = 3;
 /** これ以下に縮むとホワイトボードから読みづらいので画面上で警告する */
 const WARN_SCALE = 0.6;
 const MAX_TRIES = 12;
 
 /**
- * 当日のカリキュラム・タブレットの生徒をA3横1枚に印刷するシート。
+ * 当日のカリキュラム・タブレットの生徒をA4横1枚に印刷するシート。
  * ホワイトボードに貼り、遠目でも誰が何をするか分かるよう文字を大きくする。
  *
  * - 左：カリキュラムの生徒と選定教材 ／ 右：タブレットの生徒
@@ -109,13 +109,13 @@ export function DayPrintPage({
   return (
     <>
       {scale <= WARN_SCALE && (
-        <div className="mx-auto mb-3 max-w-[400mm] rounded-lg bg-amber-100 px-4 py-2 text-xs text-amber-900 print:hidden">
+        <div className="mx-auto mb-3 max-w-[281mm] rounded-lg bg-amber-100 px-4 py-2 text-xs text-amber-900 print:hidden">
           ⚠ 内容が多く、1枚に収めるとかなり小さくなります（表示倍率{" "}
           {Math.round(scale * 100)}%）。
         </div>
       )}
 
-      {/* A3横1枚ぶんの用紙（印刷時は実寸） */}
+      {/* A4横1枚ぶんの用紙（印刷時は実寸） */}
       <div
         data-sheet="1"
         className="day-print-sheet mx-auto bg-white text-black shadow-2xl print:shadow-none"
@@ -123,8 +123,8 @@ export function DayPrintPage({
       >
         <div className="flex h-full flex-col overflow-hidden">
           {/* 見出し */}
-          <div className="mb-3 flex shrink-0 items-baseline gap-6 border-b-4 border-black pb-2">
-            <h1 className="text-[30pt] font-bold leading-none">
+          <div className="mb-2 flex shrink-0 items-baseline gap-4 border-b-4 border-black pb-1">
+            <h1 className="text-[24pt] font-bold leading-none">
               {formatFullDate(date)}
             </h1>
             <span className="text-[16pt] font-semibold">本日の支援教材</span>
@@ -136,7 +136,7 @@ export function DayPrintPage({
           </div>
 
           {total === 0 ? (
-            <p className="pt-16 text-center text-[20pt]">
+            <p className="pt-10 text-center text-[18pt]">
               この日の出席予定はありません。
             </p>
           ) : (
@@ -257,15 +257,15 @@ export function DayPrintSheet({
       className="fixed inset-0 z-50 overflow-auto bg-zinc-700/90 p-4"
     >
       {/* 操作バー（印刷時は出さない） */}
-      <div className="mx-auto mb-4 flex max-w-[400mm] flex-wrap items-center gap-3 print:hidden">
+      <div className="mx-auto mb-4 flex max-w-[281mm] flex-wrap items-center gap-3 print:hidden">
         <h2 className="text-lg font-bold text-white">
-          本日のカリキュラム・タブレット（A3横 印刷プレビュー）
+          本日のカリキュラム・タブレット（A4横 印刷プレビュー）
         </h2>
         <PrintNavBar onPrep={onPrep ?? onClose} />
       </div>
 
-      <p className="mx-auto mb-3 max-w-[400mm] text-xs text-white/80 print:hidden">
-        印刷の設定で用紙サイズを「A3」、倍率を「100%（既定）」にしてください。A3が使えない場合は「PDFに保存」してA4→A3の拡大印刷でも使えます。
+      <p className="mx-auto mb-3 max-w-[281mm] text-xs text-white/80 print:hidden">
+        印刷の設定で用紙サイズを「A4」、倍率を「100%（既定）」にしてください。
       </p>
 
       <DayPrintPage store={store} date={date} />

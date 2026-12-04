@@ -14,10 +14,11 @@ import {
 import { WEEKDAY_LABELS, addDays, formatFullDate, startOfDay, toDateKey } from "@/app/lib/date";
 
 /**
- * 翌日準備。ホワイトボードに貼る3枚（A3横）を、日付を決めてまとめて出す入口。
+ * 翌日準備。ホワイトボードに貼る4枚（A4横）を、日付を決めてまとめて出す入口。
  *   1. おやつ確認表
  *   2. カリキュラム・タブレット確認表（既存の当日シート）
  *   3. 17じ／18じ表（送迎アプリの送り出発時刻）
+ *   4. 水筒の名前一覧（送りが16:30の子・17:30の子を見出しで分ける）
  */
 export function PrepDialog({
   store,
@@ -45,6 +46,7 @@ export function PrepDialog({
     snack: true,
     curriculum: true,
     leave: true,
+    bottle: true,
   });
   const [batchOpen, setBatchOpen] = useState(false);
   // 選んだ1日ぶんの3枚をまとめて印刷
@@ -86,6 +88,7 @@ export function PrepDialog({
     { key: "snack", title: "① おやつ確認表", desc: "来る全員の名前。「済」「OT」は印刷後に貼ります" },
     { key: "curriculum", title: "② カリキュラム・タブレット確認表", desc: "カリキュラムの子（教材つき）とタブレットの子" },
     { key: "leave", title: "③ 17じ／18じ表", desc: "帰りの送り出発時刻ごと。苗字は漢字・名前はひらがな（送迎アプリから取得）" },
+    { key: "bottle", title: "④ 水筒の名前一覧", desc: "送りが16:30の子と17:30の子を、見出しで分けて表示（送迎アプリから取得）" },
   ];
 
   return createPortal(
@@ -157,7 +160,7 @@ export function PrepDialog({
           onClick={() => setDayBatchOpen(true)}
           className="mt-3 w-full rounded-xl bg-zinc-900 px-4 py-3 text-base font-bold text-white disabled:opacity-40 dark:bg-white dark:text-zinc-900"
         >
-          🖨 ①②③をまとめて印刷（この日の3枚）
+          🖨 ①②③④をまとめて印刷（この日の4枚）
         </button>
           </>
         ) : (
