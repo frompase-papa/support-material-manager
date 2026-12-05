@@ -54,13 +54,13 @@ function boardName(c: PlanChild): string {
  * 高さ：印刷領域193mm − 表題（約18mm）− 見出し − 余白 を、行数で割る。1行 ≒ 文字×1.25 + 余白8pt
  * 幅：名前は最長でも7文字ほどなので、列の幅に収まる大きさで頭打ちにする
  */
-function fontPt(rows: number, cols: number, headPt: number): number {
+function fontPt(rows: number, cols: number, headPt: number, ratio = 0.62, maxPt = 48): number {
   const availPt = (SHEET_H_MM - 22) * 2.835 - headPt;
   // 1行の高さのうち文字が使うのは約62%。残りは前後の生徒との余白（行は用紙の高さいっぱいに均等に広げる）
-  const byHeight = (availPt / Math.max(rows, 1)) * 0.62;
+  const byHeight = (availPt / Math.max(rows, 1)) * ratio;
   const colPt = (SHEET_W_MM * 2.835 - (cols - 1) * 18) / cols;
   const byWidth = colPt / 7.5;
-  return Math.floor(Math.max(12, Math.min(48, byHeight, byWidth)));
+  return Math.floor(Math.max(12, Math.min(maxPt, byHeight, byWidth)));
 }
 
 export function PrepPrintPage({
@@ -134,7 +134,7 @@ export function PrepPrintPage({
   const maxRows =
     kind === "snack" ? Math.ceil(snackNames.length / 2) : Math.max(0, ...columns.map((c) => c.kids.length));
   // 水筒表の見出し（22pt＋余白）／ 17じ表の見出し（20pt＋余白）／ おやつ表は見出しなし
-  const pt = fontPt(maxRows, kind === "snack" ? 2 : Math.max(columns.length, 1), kind === "snack" ? 0 : 40);
+  const pt = fontPt(maxRows, kind === "snack" ? 2 : Math.max(columns.length, 1), kind === "snack" ? 0 : 40, kind === "snack" ? 0.5 : 0.62, kind === "snack" ? 30 : 48);
 
   return (
     <>
