@@ -134,7 +134,7 @@ export function PrepPrintPage({
   const maxRows =
     kind === "snack" ? Math.ceil(snackNames.length / 2) : Math.max(0, ...columns.map((c) => c.kids.length));
   // 水筒表の見出し（22pt＋余白）／ 17じ表の見出し（20pt＋余白）／ おやつ表は見出しなし
-  const pt = fontPt(maxRows, kind === "snack" ? 2 : Math.max(columns.length, 1), kind === "snack" ? 0 : 40, kind === "snack" ? 0.4 : 0.62, kind === "snack" ? 24 : 48);
+  const pt = fontPt(maxRows, kind === "snack" ? 2 : Math.max(columns.length, 1), kind === "snack" ? 0 : 40, kind === "snack" ? 0.4 : 0.62, kind === "snack" ? 20 : 48);
 
   return (
     <>
