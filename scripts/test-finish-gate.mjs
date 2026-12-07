@@ -69,7 +69,12 @@ function run() {
   const sandbox = {
     console: { log() {}, warn() {}, error() {} },
     document: doc,
-    location: { hostname: "www.brain-program-001.com", hash: "", href: "https://x/V030004E", search: "" },
+    // 本物の結果画面のURLには生徒の番号（studentId）が入っている。
+    // 番号が読めない画面は、送っても断られるため送らない作りに変えたので、検査側も合わせる
+    location: {
+      hostname: "www.brain-program-001.com", hash: "",
+      href: "https://x/V030004E?studentId=10000534", search: "?studentId=10000534",
+    },
     window: { addEventListener() {} },
     setTimeout: (f) => { timers.timeout.push(f); return timers.timeout.length; },
     setInterval: (f) => { timers.interval.push(f); return timers.interval.length; },

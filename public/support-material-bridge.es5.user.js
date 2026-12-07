@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         支援教材 学習記録ブリッジ（旧ブラウザ対応版）
 // @namespace    support-material-manager
-// @version      2.1.0
+// @version      2.2.0
 // @description  brain-program の学習開始・結果を支援教材管理アプリへ自動送信します（拡張機能版と同じ動き）。
 // @author       支援教材管理アプリ
 // @match        *://*/*
@@ -19,7 +19,7 @@
 "use strict";
 (function() {
   "use strict";
-  const VERSION = "2.1.0";
+  const VERSION = "2.2.0";
   function suppressLongPressMenu() {
     const isEditable = (t) => {
       if (!t || !t.tagName) return false;
@@ -205,8 +205,16 @@
   const QUEUE_STORE = "smm-pending";
   const MAX_QUEUE = 300;
   const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1e3;
-  const RETRY_INTERVAL_MS = 2e4;
+  const RETRY_INTERVAL_MS = 1e4;
   const MAX_CONSECUTIVE_FAIL = 3;
+  const GATE_AFTER_MS = 2e4;
+  const NOID_AFTER_MS = 5e3;
+  const RELEASE_HOLD_MS = 2e3;
+  const SNOOZE_MS = 10 * 60 * 1e3;
+  const CORNER_PX = 96;
+  const REJECT_STORE = "smm-rejected";
+  const SNOOZE_STORE = "smm-gate-snooze";
+  const MAX_REJECTED = 50;
   function loadQueue() {
     try {
       const q = JSON.parse(GM_getValue(QUEUE_STORE, "[]"));
@@ -258,7 +266,8 @@
           return step();
         }
         if (r.status && isPermanentFailure(r.status)) {
-          log("\u518D\u9001\u3057\u3066\u3082\u76F4\u3089\u306A\u3044\u305F\u3081\u7834\u68C4", item, r);
+          log("\u518D\u9001\u3057\u3066\u3082\u76F4\u3089\u306A\u3044\u305F\u3081\u3001\u9001\u308A\u76F4\u3057\u306E\u5BFE\u8C61\u304B\u3089\u5916\u3057\u307E\u3059", item, r);
+          addRejected(item.path, item.data, r.status, item.at);
           consecutiveFail = 0;
           return step();
         }
@@ -274,6 +283,7 @@
         flushing = false;
         if (keep.length === 0) log("\u672A\u9001\u4FE1\u306F\u3059\u3079\u3066\u9001\u4FE1\u3067\u304D\u307E\u3057\u305F");
         paintIndicator();
+        updateGate();
       },
       () => {
         flushing = false;
@@ -282,12 +292,15 @@
   }
   function post(path, data) {
     return postOnce(path, data).then((r) => {
-      if (r.noKey) return r;
       if (r.ok) {
         flush(true);
         return r;
       }
-      if (r.status && isPermanentFailure(r.status)) return r;
+      if (r.status && isPermanentFailure(r.status)) {
+        addRejected(path, data, r.status, Date.now());
+        updateGate();
+        return r;
+      }
       const q = loadQueue();
       q.push({ path, data, at: Date.now(), tries: 0 });
       saveQueue(q);
@@ -295,6 +308,26 @@
       paintIndicator();
       return r;
     });
+  }
+  function loadRejected() {
+    try {
+      const q = JSON.parse(GM_getValue(REJECT_STORE, "[]"));
+      return Array.isArray(q) ? q : [];
+    } catch (e) {
+      return [];
+    }
+  }
+  function saveRejected(q) {
+    try {
+      GM_setValue(REJECT_STORE, JSON.stringify(q.slice(-MAX_REJECTED)));
+    } catch (e) {
+    }
+  }
+  function addRejected(path, data, status, at) {
+    const q = loadRejected();
+    const stale = Date.now() - at > 12 * 60 * 60 * 1e3;
+    q.push({ path, data, status, at, ack: stale });
+    saveRejected(q);
   }
   function uiRoot() {
     return document.fullscreenElement || document.webkitFullscreenElement || document.body;
@@ -347,6 +380,185 @@
       paintIndicator();
     }, 2800);
   }
+  let noidStartAt = 0;
+  let noidFinishAt = 0;
+  let memSnooze = 0;
+  let gateTicks = 0;
+  const GATE_CONFIRM_TICKS = 4;
+  function snoozeUntil() {
+    let saved = 0;
+    try {
+      saved = parseInt(GM_getValue(SNOOZE_STORE, "0"), 10) || 0;
+    } catch (e) {
+    }
+    return Math.max(saved, memSnooze);
+  }
+  function computeGate() {
+    const now = Date.now();
+    if (now < snoozeUntil()) return null;
+    const q = loadQueue();
+    if (q.length > 0) {
+      let oldest = now;
+      for (let i = 0; i < q.length; i++) if (q[i].at < oldest) oldest = q[i].at;
+      if (now - oldest >= GATE_AFTER_MS) {
+        return { kind: apiKey ? "send" : "nokey", count: q.length };
+      }
+    }
+    const rejected = loadRejected().filter((x) => !x.ack);
+    if (rejected.length > 0) return { kind: "rejected", count: rejected.length };
+    if (noidStartAt && now - noidStartAt >= NOID_AFTER_MS || noidFinishAt && now - noidFinishAt >= NOID_AFTER_MS) {
+      return { kind: "noid", count: 0 };
+    }
+    return null;
+  }
+  const GATE_TEXT = {
+    send: {
+      msg: "\u3064\u3046\u3057\u3093\u304C \u3067\u304D\u3066\u3044\u307E\u305B\u3093\u3002\u3064\u306A\u304C\u308B\u3068 \u3058\u3069\u3046\u3067 \u306A\u304A\u308A\u307E\u3059\u3002",
+      detail: (g) => "\u672A\u9001\u4FE1 " + g.count + "\u4EF6\u3002\u81EA\u52D5\u3067\u9001\u308A\u76F4\u3057\u3066\u3044\u307E\u3059\u3002"
+    },
+    nokey: {
+      msg: "\u304D\u308D\u304F\u306E \u305B\u3063\u3066\u3044\u304C \u304A\u308F\u3063\u3066\u3044\u307E\u305B\u3093\u3002",
+      detail: (g) => "API\u30AD\u30FC\u304C\u672A\u8A2D\u5B9A\u3067\u3059\uFF08\u672A\u9001\u4FE1 " + g.count + "\u4EF6\uFF09\u3002\u8077\u54E1\u304C\u30AD\u30FC\u3092\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
+    },
+    rejected: {
+      msg: "\u304D\u308D\u304F\u304C \u3046\u3051\u3064\u3051\u3089\u308C\u307E\u305B\u3093\u3067\u3057\u305F\u3002",
+      detail: (g) => "\u30B5\u30FC\u30D0\u30FC\u306B\u8A18\u9332\u3092\u65AD\u3089\u308C\u307E\u3057\u305F\uFF08" + g.count + "\u4EF6\uFF09\u3002\u8077\u54E1\u304C\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
+    },
+    noid: {
+      msg: "\u305B\u3044\u3068\u306E \u3070\u3093\u3054\u3046\u304C \u3088\u307F\u3068\u308C\u307E\u305B\u3093\u3002",
+      detail: () => "\u751F\u5F92\u306E\u756A\u53F7\u304C\u753B\u9762\u304B\u3089\u8AAD\u307F\u53D6\u308C\u306A\u3044\u305F\u3081\u3001\u8A18\u9332\u3067\u304D\u307E\u305B\u3093\u3002\u8077\u54E1\u304C\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
+    }
+  };
+  function crossClip() {
+    const c = CORNER_PX + "px";
+    const r = "calc(100% - " + c + ")";
+    return "polygon(" + [
+      c + " 0",
+      r + " 0",
+      r + " " + c,
+      "100% " + c,
+      "100% " + r,
+      r + " " + r,
+      r + " 100%",
+      c + " 100%",
+      c + " " + r,
+      "0 " + r,
+      "0 " + c,
+      c + " " + c
+    ].join(",") + ")";
+  }
+  function releaseGate() {
+    memSnooze = Date.now() + SNOOZE_MS;
+    try {
+      GM_setValue(SNOOZE_STORE, String(memSnooze));
+    } catch (e) {
+    }
+    const rej = loadRejected();
+    rej.forEach((x) => {
+      x.ack = true;
+    });
+    saveRejected(rej);
+    gateTicks = 0;
+    updateGate();
+  }
+  function buildGate() {
+    const o = document.createElement("div");
+    o.id = "smm-gate";
+    const clip = crossClip();
+    o.style.cssText = "position:fixed;top:0;left:0;right:0;bottom:0;z-index:2147483647;background:rgba(15,23,42,.96);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px " + (CORNER_PX + 16) + "px;text-align:center;font:400 18px/1.7 sans-serif;touch-action:none;-webkit-clip-path:" + clip + ";clip-path:" + clip + ";";
+    const title = document.createElement("div");
+    title.textContent = "\u26A0 \u3044\u307E \u304D\u308D\u304F\u304C \u3068\u308C\u3066\u3044\u307E\u305B\u3093";
+    title.style.cssText = "font-size:30px;font-weight:700;color:#fca5a5;";
+    const msg = document.createElement("div");
+    msg.style.cssText = "font-size:22px;font-weight:700;";
+    const help = document.createElement("div");
+    help.textContent = "\u305B\u3093\u305B\u3044\u3092 \u3088\u3093\u3067\u304F\u3060\u3055\u3044";
+    help.style.cssText = "font-size:22px;color:#fde68a;font-weight:700;";
+    const detail = document.createElement("div");
+    detail.style.cssText = "font-size:14px;color:#cbd5e1;";
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.textContent = "\u3044\u307E \u304A\u304F\u308A\u306A\u304A\u3059";
+    retry.style.cssText = "padding:14px 28px;border:0;border-radius:14px;cursor:pointer;background:#059669;color:#fff;font-size:20px;font-weight:700;";
+    retry.addEventListener("click", () => {
+      detail.textContent = "\u9001\u4FE1\u3057\u3066\u3044\u307E\u3059\u2026";
+      flush(true).then(updateGate);
+    });
+    const keyBtn = document.createElement("button");
+    keyBtn.type = "button";
+    keyBtn.textContent = "API\u30AD\u30FC\u3092\u5165\u529B\u3059\u308B\uFF08\u8077\u54E1\u7528\uFF09";
+    keyBtn.style.cssText = "padding:10px 16px;border:1px solid #64748b;border-radius:10px;background:transparent;color:#cbd5e1;font-size:14px;cursor:pointer;";
+    keyBtn.addEventListener("click", () => {
+      try {
+        sessionStorage.removeItem(POPUP_SHOWN_KEY);
+      } catch (e) {
+      }
+      showStartPopup();
+    });
+    const rel = document.createElement("button");
+    rel.type = "button";
+    const relLabel = "\u8077\u54E1\u7528\uFF1A2\u79D2\u9577\u62BC\u3057\u3067\u89E3\u9664\uFF0810\u5206\u9593\u306F\u6B62\u3081\u307E\u305B\u3093\uFF09";
+    rel.textContent = relLabel;
+    rel.style.cssText = "margin-top:10px;padding:10px 16px;border:1px solid #64748b;border-radius:10px;background:transparent;color:#94a3b8;font-size:13px;cursor:pointer;-webkit-user-select:none;user-select:none;";
+    let holdTimer = null;
+    const startHold = (e) => {
+      if (e && e.preventDefault) e.preventDefault();
+      rel.textContent = "\u305D\u306E\u307E\u307E\u62BC\u3057\u7D9A\u3051\u3066\u304F\u3060\u3055\u3044\u2026";
+      clearTimeout(holdTimer);
+      holdTimer = setTimeout(() => {
+        holdTimer = null;
+        releaseGate();
+      }, RELEASE_HOLD_MS);
+    };
+    const cancelHold = () => {
+      clearTimeout(holdTimer);
+      holdTimer = null;
+      rel.textContent = relLabel;
+    };
+    rel.addEventListener("touchstart", startHold);
+    rel.addEventListener("mousedown", startHold);
+    ["touchend", "touchcancel", "mouseup", "mouseleave"].forEach(
+      (ev) => rel.addEventListener(ev, cancelHold)
+    );
+    rel.addEventListener("contextmenu", (e) => e.preventDefault());
+    o.appendChild(title);
+    o.appendChild(msg);
+    o.appendChild(help);
+    o.appendChild(detail);
+    o.appendChild(retry);
+    o.appendChild(keyBtn);
+    o.appendChild(rel);
+    o.__msg = msg;
+    o.__detail = detail;
+    o.__retry = retry;
+    o.__keyBtn = keyBtn;
+    return o;
+  }
+  function updateGate() {
+    const g = computeGate();
+    const existing = document.getElementById("smm-gate");
+    if (!g) {
+      gateTicks = 0;
+      if (existing) existing.remove();
+      return;
+    }
+    gateTicks += 1;
+    if (!existing && gateTicks < GATE_CONFIRM_TICKS) return;
+    const root = uiRoot();
+    if (!root) return;
+    const o = existing || buildGate();
+    if (o.parentElement !== root) root.appendChild(o);
+    const t = GATE_TEXT[g.kind];
+    if (o.__msg.textContent !== t.msg) o.__msg.textContent = t.msg;
+    if (o.__kind !== g.kind || o.__count !== g.count) {
+      o.__detail.textContent = t.detail(g);
+      o.__kind = g.kind;
+      o.__count = g.count;
+    }
+    o.__retry.style.display = g.kind === "send" ? "" : "none";
+    o.__keyBtn.style.display = g.kind === "nokey" ? "" : "none";
+    if (!existing) log("\u9001\u308C\u306A\u3044\u305F\u3081\u3001\u753B\u9762\u3092\u6B62\u3081\u307E\u3057\u305F:", g.kind);
+  }
   const POPUP_SHOWN_KEY = "smm-start-popup-shown";
   function isLoginScreen() {
     return !!document.querySelector('input[type="password"]');
@@ -389,6 +601,7 @@
       overlay.remove();
       ensureIndicator();
       showStartPopup();
+      flush(true).then(updateGate);
     });
     keyBox.appendChild(keyInput);
     keyBox.appendChild(saveBtn);
@@ -515,10 +728,15 @@
   function handleStart() {
     if (!CONFIG.startUrlPattern.test(location.href)) {
       lastStartSig = "";
+      noidStartAt = 0;
       return;
     }
     const params = getParams();
-    if (!params.studentId) return;
+    if (!params.studentId) {
+      if (!noidStartAt) noidStartAt = Date.now();
+      return;
+    }
+    noidStartAt = 0;
     const title = params.categoryId ? `\u30AB\u30C6\u30B4\u30EA${params.categoryId}-${params.trainingId}` : null;
     const sig = `${params.studentId}|${location.pathname}|${params.categoryId}|${params.trainingId}`;
     if (sig === lastStartSig) return;
@@ -547,10 +765,17 @@
       if (awayCount >= AWAY_NEEDED) {
         lastFinishSig = "";
         finishEventId = "";
+        noidFinishAt = 0;
       }
       return;
     }
     awayCount = 0;
+    if (!data.studentId) {
+      if (!noidFinishAt) noidFinishAt = Date.now();
+      log("\u7D50\u679C\u753B\u9762\u3067\u751F\u5F92\u306E\u756A\u53F7\u304C\u8AAD\u3081\u307E\u305B\u3093", location.href);
+      return;
+    }
+    noidFinishAt = 0;
     const sig = `${data.studentId}|${data.title}|${data.score}|${data.date}`;
     if (sig === lastFinishSig) return;
     lastFinishSig = sig;
@@ -578,6 +803,7 @@
   setInterval(() => {
     paintIndicator();
     flush();
+    updateGate();
     if (location.href !== lastUrl) {
       lastUrl = location.href;
       log("\u753B\u9762\u9077\u79FB:", location.href);
@@ -589,6 +815,7 @@
   ["fullscreenchange", "webkitfullscreenchange"].forEach(
     (ev) => document.addEventListener(ev, () => {
       paintIndicator();
+      updateGate();
       const popup = document.getElementById("smm-start-popup");
       const root = uiRoot();
       if (popup && root && popup.parentElement !== root) root.appendChild(popup);

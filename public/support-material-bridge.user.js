@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         支援教材 学習記録ブリッジ
 // @namespace    support-material-manager
-// @version      2.1.0
+// @version      2.2.0
 // @description  brain-program の学習開始・結果を支援教材管理アプリへ自動送信します（拡張機能版と同じ動き）。
 // @author       支援教材管理アプリ
 // @match        *://*/*
@@ -40,7 +40,7 @@
 
   // ここと @version は必ず揃える。Tampermonkey は @version を見て自動更新するため、
   // 揃っていないと「画面には新しい番号が出るのに更新が配られない」状態になる。
-  const VERSION = "2.1.0";
+  const VERSION = "2.2.0";
 
   /**
    * 長押しで出るメニュー・文字選択を止める。
@@ -328,8 +328,20 @@
   const QUEUE_STORE = "smm-pending";
   const MAX_QUEUE = 300; // これを超えたら古いものから捨てる
   const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // これより古いものは諦める
-  const RETRY_INTERVAL_MS = 20000; // 再送を試みる間隔
+  const RETRY_INTERVAL_MS = 10000; // 再送を試みる間隔
   const MAX_CONSECUTIVE_FAIL = 3; // 連続で失敗したら、今回は打ち切る
+
+  // ---- 送れないときに作業を止める（v2.2.0〜） ----
+  // 帯が赤くなるだけでは気づかれず、記録が取れないまま学習が進んでしまった。
+  // そこで、送れない状態が続いたら画面を覆って、生徒が先へ進めないようにする。
+  const GATE_AFTER_MS = 20000; // 送れないまま、これだけ経ったら止める（一瞬の通信の乱れでは止めない）
+  const NOID_AFTER_MS = 5000; // 生徒の番号が読めない状態が、これだけ続いたら止める
+  const RELEASE_HOLD_MS = 2000; // 職員が解除するときの長押しの長さ
+  const SNOOZE_MS = 10 * 60 * 1000; // 解除したあと、この間は止めない
+  const CORNER_PX = 96; // 四隅は覆わない（brain-program の強制終了が四隅の操作のため）
+  const REJECT_STORE = "smm-rejected"; // サーバーに「内容が不正」と断られた記録（診断用に残す）
+  const SNOOZE_STORE = "smm-gate-snooze";
+  const MAX_REJECTED = 50;
 
   function loadQueue() {
     try {
@@ -398,7 +410,8 @@
           return step();
         }
         if (r.status && isPermanentFailure(r.status)) {
-          log("再送しても直らないため破棄", item, r);
+          log("再送しても直らないため、送り直しの対象から外します", item, r);
+          addRejected(item.path, item.data, r.status, item.at);
           consecutiveFail = 0;
           return step();
         }
@@ -415,6 +428,7 @@
         flushing = false;
         if (keep.length === 0) log("未送信はすべて送信できました");
         paintIndicator();
+        updateGate();
       },
       () => {
         flushing = false;
@@ -425,13 +439,19 @@
   /** 送る。失敗したら保存して、あとで自動的に送り直す。 */
   function post(path, data) {
     return postOnce(path, data).then((r) => {
-      // キーが未設定のときは貯めない（設定すれば次の検知から送られる）
-      if (r.noKey) return r;
       if (r.ok) {
         flush(true); // 送れる状態なら、溜まっていたぶんもこの機会に流す
         return r;
       }
-      if (r.status && isPermanentFailure(r.status)) return r;
+      // サーバーに「内容が不正」と断られた。何度送っても通らないので送り直しはしないが、
+      // 黙って捨てると取りこぼしに気づけないため、記録を残して画面を止める。
+      if (r.status && isPermanentFailure(r.status)) {
+        addRejected(path, data, r.status, Date.now());
+        updateGate();
+        return r;
+      }
+      // キー未設定・通信失敗・サーバー不調は、直れば通るので貯めて送り直す。
+      // （キー未設定のときも貯める。キーを入れた時点で、貯まったぶんが送られる）
       const q = loadQueue();
       q.push({ path, data, at: Date.now(), tries: 0 });
       saveQueue(q);
@@ -439,6 +459,32 @@
       paintIndicator();
       return r;
     });
+  }
+
+  // ---- 断られた記録の保管 ----
+  function loadRejected() {
+    try {
+      const q = JSON.parse(GM_getValue(REJECT_STORE, "[]"));
+      return Array.isArray(q) ? q : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveRejected(q) {
+    try {
+      GM_setValue(REJECT_STORE, JSON.stringify(q.slice(-MAX_REJECTED)));
+    } catch {
+      /* 保存できない環境では諦める */
+    }
+  }
+
+  /** 古い記録（半日より前）は、いま画面を止める理由にしない（確認済みとして残すだけ） */
+  function addRejected(path, data, status, at) {
+    const q = loadRejected();
+    const stale = Date.now() - at > 12 * 60 * 60 * 1000;
+    q.push({ path, data, status, at, ack: stale });
+    saveRejected(q);
   }
 
   // ---- 画面すみの「記録中」表示（動いているか一目で分かるように） ----
@@ -529,6 +575,238 @@
     }, 2800);
   }
 
+  // ---- 送れないときに、画面を覆って作業を止める ----
+  // 止める理由は4つ。どれも「このまま進むと記録が残らない」状態。
+  //   send     … 送れないまま20秒経った（通信切れ・サーバー不調）。直れば自動で消える
+  //   nokey    … APIキーが未設定で、送れないまま20秒経った
+  //   rejected … サーバーに「内容が不正」と断られた（送り直しても通らない。職員の解除が必要）
+  //   noid     … 問題・結果の画面なのに、生徒の番号が読めない状態が5秒続いた
+  //
+  // ★ 画面の四隅は覆わないこと。brain-program の強制終了は四隅を押す操作で、
+  //   覆うと押せなくなる。十字の形に切り抜いて、四隅だけサイトに触れるようにしてある。
+  // ★ 職員が解除できる道を必ず残すこと。通信が長く落ちたときに、台が使えないままになる。
+  let noidStartAt = 0; // 問題画面なのに生徒の番号が読めなくなった時刻（0＝読めている）
+  let noidFinishAt = 0; // 結果画面なのに生徒の番号が読めなくなった時刻
+  let memSnooze = 0; // 解除の記録を保存できない環境のための、メモリ上の控え
+  let gateTicks = 0; // 止める条件が続いている回数（一瞬の通信中で出し入れしないため）
+  const GATE_CONFIRM_TICKS = 4; // 700ms × 4 ≒ 2.8秒続いたら出す
+
+  function snoozeUntil() {
+    let saved = 0;
+    try {
+      saved = parseInt(GM_getValue(SNOOZE_STORE, "0"), 10) || 0;
+    } catch {
+      /* 読めなければメモリ上の値だけ使う */
+    }
+    return Math.max(saved, memSnooze);
+  }
+
+  /** いま画面を止める理由。止めなくてよければ null */
+  function computeGate() {
+    const now = Date.now();
+    if (now < snoozeUntil()) return null;
+
+    const q = loadQueue();
+    if (q.length > 0) {
+      let oldest = now;
+      for (let i = 0; i < q.length; i++) if (q[i].at < oldest) oldest = q[i].at;
+      if (now - oldest >= GATE_AFTER_MS) {
+        return { kind: apiKey ? "send" : "nokey", count: q.length };
+      }
+    }
+
+    const rejected = loadRejected().filter((x) => !x.ack);
+    if (rejected.length > 0) return { kind: "rejected", count: rejected.length };
+
+    if (
+      (noidStartAt && now - noidStartAt >= NOID_AFTER_MS) ||
+      (noidFinishAt && now - noidFinishAt >= NOID_AFTER_MS)
+    ) {
+      return { kind: "noid", count: 0 };
+    }
+    return null;
+  }
+
+  const GATE_TEXT = {
+    send: {
+      msg: "つうしんが できていません。つながると じどうで なおります。",
+      detail: (g) => "未送信 " + g.count + "件。自動で送り直しています。",
+    },
+    nokey: {
+      msg: "きろくの せっていが おわっていません。",
+      detail: (g) => "APIキーが未設定です（未送信 " + g.count + "件）。職員がキーを入力してください。",
+    },
+    rejected: {
+      msg: "きろくが うけつけられませんでした。",
+      detail: (g) => "サーバーに記録を断られました（" + g.count + "件）。職員が確認してください。",
+    },
+    noid: {
+      msg: "せいとの ばんごうが よみとれません。",
+      detail: () => "生徒の番号が画面から読み取れないため、記録できません。職員が確認してください。",
+    },
+  };
+
+  /** 十字の形（四隅だけ抜く）の切り抜き指定 */
+  function crossClip() {
+    const c = CORNER_PX + "px";
+    const r = "calc(100% - " + c + ")";
+    return (
+      "polygon(" +
+      [
+        c + " 0", r + " 0", r + " " + c, "100% " + c,
+        "100% " + r, r + " " + r, r + " 100%", c + " 100%",
+        c + " " + r, "0 " + r, "0 " + c, c + " " + c,
+      ].join(",") +
+      ")"
+    );
+  }
+
+  function releaseGate() {
+    memSnooze = Date.now() + SNOOZE_MS;
+    try {
+      GM_setValue(SNOOZE_STORE, String(memSnooze));
+    } catch {
+      /* メモリ上の控えだけで続ける */
+    }
+    // 断られた記録は確認済みにする（記録そのものは診断用に残す）
+    const rej = loadRejected();
+    rej.forEach((x) => {
+      x.ack = true;
+    });
+    saveRejected(rej);
+    gateTicks = 0;
+    updateGate();
+  }
+
+  function buildGate() {
+    const o = document.createElement("div");
+    o.id = "smm-gate";
+    const clip = crossClip();
+    o.style.cssText =
+      "position:fixed;top:0;left:0;right:0;bottom:0;z-index:2147483647;" +
+      "background:rgba(15,23,42,.96);color:#fff;display:flex;flex-direction:column;" +
+      "align-items:center;justify-content:center;gap:14px;" +
+      "padding:24px " + (CORNER_PX + 16) + "px;text-align:center;" +
+      "font:400 18px/1.7 sans-serif;touch-action:none;" +
+      "-webkit-clip-path:" + clip + ";clip-path:" + clip + ";";
+
+    const title = document.createElement("div");
+    title.textContent = "⚠ いま きろくが とれていません";
+    title.style.cssText = "font-size:30px;font-weight:700;color:#fca5a5;";
+
+    const msg = document.createElement("div");
+    msg.style.cssText = "font-size:22px;font-weight:700;";
+
+    const help = document.createElement("div");
+    help.textContent = "せんせいを よんでください";
+    help.style.cssText = "font-size:22px;color:#fde68a;font-weight:700;";
+
+    const detail = document.createElement("div");
+    detail.style.cssText = "font-size:14px;color:#cbd5e1;";
+
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.textContent = "いま おくりなおす";
+    retry.style.cssText =
+      "padding:14px 28px;border:0;border-radius:14px;cursor:pointer;" +
+      "background:#059669;color:#fff;font-size:20px;font-weight:700;";
+    retry.addEventListener("click", () => {
+      detail.textContent = "送信しています…";
+      flush(true).then(updateGate);
+    });
+
+    // キー未設定で止まったときの入口。帯はこの画面の下に隠れてしまうため、ここにも置く
+    const keyBtn = document.createElement("button");
+    keyBtn.type = "button";
+    keyBtn.textContent = "APIキーを入力する（職員用）";
+    keyBtn.style.cssText =
+      "padding:10px 16px;border:1px solid #64748b;border-radius:10px;" +
+      "background:transparent;color:#cbd5e1;font-size:14px;cursor:pointer;";
+    keyBtn.addEventListener("click", () => {
+      try {
+        sessionStorage.removeItem(POPUP_SHOWN_KEY);
+      } catch {
+        /* 消せなくてもポップアップは開く */
+      }
+      showStartPopup();
+    });
+
+    // 職員用の解除。誤って押さないよう、2秒の長押しにしている
+    const rel = document.createElement("button");
+    rel.type = "button";
+    const relLabel = "職員用：2秒長押しで解除（10分間は止めません）";
+    rel.textContent = relLabel;
+    rel.style.cssText =
+      "margin-top:10px;padding:10px 16px;border:1px solid #64748b;border-radius:10px;" +
+      "background:transparent;color:#94a3b8;font-size:13px;cursor:pointer;" +
+      "-webkit-user-select:none;user-select:none;";
+    let holdTimer = null;
+    const startHold = (e) => {
+      if (e && e.preventDefault) e.preventDefault();
+      rel.textContent = "そのまま押し続けてください…";
+      clearTimeout(holdTimer);
+      holdTimer = setTimeout(() => {
+        holdTimer = null;
+        releaseGate();
+      }, RELEASE_HOLD_MS);
+    };
+    const cancelHold = () => {
+      clearTimeout(holdTimer);
+      holdTimer = null;
+      rel.textContent = relLabel;
+    };
+    rel.addEventListener("touchstart", startHold);
+    rel.addEventListener("mousedown", startHold);
+    ["touchend", "touchcancel", "mouseup", "mouseleave"].forEach((ev) =>
+      rel.addEventListener(ev, cancelHold)
+    );
+    rel.addEventListener("contextmenu", (e) => e.preventDefault());
+
+    o.appendChild(title);
+    o.appendChild(msg);
+    o.appendChild(help);
+    o.appendChild(detail);
+    o.appendChild(retry);
+    o.appendChild(keyBtn);
+    o.appendChild(rel);
+    o.__msg = msg;
+    o.__detail = detail;
+    o.__retry = retry;
+    o.__keyBtn = keyBtn;
+    return o;
+  }
+
+  /** 止める条件を見て、画面を出す／消す。送れれば自動で消える */
+  function updateGate() {
+    const g = computeGate();
+    const existing = document.getElementById("smm-gate");
+    if (!g) {
+      gateTicks = 0;
+      if (existing) existing.remove();
+      return;
+    }
+    gateTicks += 1;
+    if (!existing && gateTicks < GATE_CONFIRM_TICKS) return;
+
+    const root = uiRoot();
+    if (!root) return;
+    const o = existing || buildGate();
+    // 全画面の出入りで置き場所が変わるので、毎回いまの置き場所へ付け替える
+    if (o.parentElement !== root) root.appendChild(o);
+    const t = GATE_TEXT[g.kind];
+    if (o.__msg.textContent !== t.msg) o.__msg.textContent = t.msg;
+    // 「送信しています…」の表示を勝手に戻さないよう、種類が変わったときだけ書き換える
+    if (o.__kind !== g.kind || o.__count !== g.count) {
+      o.__detail.textContent = t.detail(g);
+      o.__kind = g.kind;
+      o.__count = g.count;
+    }
+    // 再送が意味を持つのは「送れていない」ときだけ
+    o.__retry.style.display = g.kind === "send" ? "" : "none";
+    o.__keyBtn.style.display = g.kind === "nokey" ? "" : "none";
+    if (!existing) log("送れないため、画面を止めました:", g.kind);
+  }
+
   // ---- ログイン後の最初の画面（生徒選択画面）で出す確認ポップアップ ----
   // 右下の小さな「📡 記録中」だけでは気づきにくいため、記録が動いていることを
   // 画面の真ん中で大きく知らせる。タブごとに1回だけ出し、OKを押すまで消えない。
@@ -603,6 +881,8 @@
       overlay.remove();
       ensureIndicator();
       showStartPopup();
+      // キーが入ったので、貯まっていたぶんをすぐ送る（止まっていた画面も自動で消える）
+      flush(true).then(updateGate);
     });
 
     keyBox.appendChild(keyInput);
@@ -781,10 +1061,16 @@
   function handleStart() {
     if (!CONFIG.startUrlPattern.test(location.href)) {
       lastStartSig = ""; // 問題画面を離れたら記憶を捨てる（上と同じ理由）
+      noidStartAt = 0;
       return;
     }
     const params = getParams();
-    if (!params.studentId) return;
+    if (!params.studentId) {
+      // 問題画面なのに生徒の番号が読めない。記録できないので、続くようなら画面を止める
+      if (!noidStartAt) noidStartAt = Date.now();
+      return;
+    }
+    noidStartAt = 0;
     const title = params.categoryId
       ? `カテゴリ${params.categoryId}-${params.trainingId}`
       : null;
@@ -828,10 +1114,20 @@
       if (awayCount >= AWAY_NEEDED) {
         lastFinishSig = "";
         finishEventId = "";
+        noidFinishAt = 0;
       }
       return;
     }
     awayCount = 0;
+
+    // 結果は出ているのに生徒の番号が読めない。送ってもサーバーに断られて捨てられる
+    // （以前は、そのまま送って黙って失われていた）。送らずに、続くなら画面を止める
+    if (!data.studentId) {
+      if (!noidFinishAt) noidFinishAt = Date.now();
+      log("結果画面で生徒の番号が読めません", location.href);
+      return;
+    }
+    noidFinishAt = 0;
 
     const sig = `${data.studentId}|${data.title}|${data.score}|${data.date}`;
     if (sig === lastFinishSig) return;
@@ -867,6 +1163,7 @@
   setInterval(() => {
     paintIndicator(); // 消えないように毎回確保しつつ、未送信の件数も反映
     flush(); // 溜まっているぶんの再送（内側で間隔を見ている）
+    updateGate(); // 送れない状態が続いていれば画面を止める／直れば自動で消す
     if (location.href !== lastUrl) {
       lastUrl = location.href;
       log("画面遷移:", location.href);
@@ -882,6 +1179,7 @@
   ["fullscreenchange", "webkitfullscreenchange"].forEach((ev) =>
     document.addEventListener(ev, () => {
       paintIndicator();
+      updateGate();
       const popup = document.getElementById("smm-start-popup");
       const root = uiRoot();
       if (popup && root && popup.parentElement !== root) root.appendChild(popup);
