@@ -13,6 +13,7 @@ import {
 } from "firebase/firestore";
 import { db } from "@/app/lib/firebase";
 import { useAttendanceStore } from "@/app/hooks/useAttendanceStore";
+import { dedupeFinishes, isRealStudent, nameOf } from "@/app/lib/finishDedupe";
 
 interface StudyEvent {
   id: string;
@@ -81,17 +82,6 @@ function fmtDateTime(d: Date | null): string {
   });
 }
 
-/** 表示名（生徒名。無ければ空） */
-function nameOf(e: StudyEvent): string {
-  return (e.studentName ?? "").trim();
-}
-
-/** 実在の生徒か（名前があり、数字だけでない＝動作時に混ざる番号を除外） */
-function isRealStudent(e: StudyEvent): boolean {
-  const n = nameOf(e);
-  return n !== "" && !/^\d+$/.test(n);
-}
-
 /**
  * 名前を突き合わせるための正規化。
  * HUGの名簿は「酒井 桃馬」、brain-program は「酒井桃馬」のように
@@ -99,39 +89,6 @@ function isRealStudent(e: StudyEvent): boolean {
  */
 function normalizeName(s: string): string {
   return s.replace(/[\s　]/g, "");
-}
-
-/**
- * 結果（finish）で、実在の生徒のものだけ。
- *
- * 同じ内容が複数並ぶことがある。タブレットに拡張機能・ユーザースクリプト・
- * ブックマークレットが同時に入っていると、それぞれが同じ結果を送るため。
- * 受信API側でも1件にまとめるようにしたが、それ以前に届いたぶんが残るので
- * 表示側でも「同じ生徒・同じ教材・同じ点数」が近い時刻に並んだら1件にする。
- */
-function dedupeFinishes(events: StudyEvent[]): StudyEvent[] {
-  const list = events.filter((e) => e.type === "finish" && isRealStudent(e));
-  const seen = new Set<string>();
-  return list.filter((e) => {
-    // ブリッジが付けた固有番号があれば、それだけで判定する。
-    // 内容で比べると「同じ教材・同じ点数の2回目」を重複と誤判定して隠してしまい、
-    // 8問やったのに7問に見えることがあった。
-    // 固有番号が無い古い記録のためだけに、内容での比較を残してある。
-    const key = e.eventId
-      ? "id:" + e.eventId
-      : [
-          nameOf(e),
-          e.title ?? "",
-          e.score ?? "",
-          e.cumulative ?? "",
-          e.average ?? "",
-          e.max ?? "",
-          e.studyDate ?? "",
-        ].join("|");
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
 }
 
 /** 記録をCSVにしてダウンロードする */
