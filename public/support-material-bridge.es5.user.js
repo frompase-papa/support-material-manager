@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         支援教材 学習記録ブリッジ（旧ブラウザ対応版）
 // @namespace    support-material-manager
-// @version      2.2.0
+// @version      2.2.1
 // @description  brain-program の学習開始・結果を支援教材管理アプリへ自動送信します（拡張機能版と同じ動き）。
 // @author       支援教材管理アプリ
 // @match        *://*/*
@@ -19,7 +19,7 @@
 "use strict";
 (function() {
   "use strict";
-  const VERSION = "2.2.0";
+  const VERSION = "2.2.1";
   function suppressLongPressMenu() {
     const isEditable = (t) => {
       if (!t || !t.tagName) return false;
@@ -168,7 +168,7 @@
     });
   } catch (e) {
   }
-  function postOnce(path, data) {
+  function postOnceRaw(path, data) {
     if (!apiKey) {
       log("API\u30AD\u30FC\u304C\u672A\u8A2D\u5B9A\u306E\u305F\u3081\u9001\u4FE1\u3057\u307E\u305B\u3093");
       return Promise.resolve({ ok: false, noKey: true });
@@ -200,6 +200,24 @@
     }).catch((e) => {
       log("POST\u5931\u6557", path, e);
       return { ok: false };
+    });
+  }
+  const POST_TIMEOUT_MS = 15e3;
+  function postOnce(path, data) {
+    return new Promise((resolve) => {
+      let done = false;
+      const timer = setTimeout(() => {
+        if (done) return;
+        done = true;
+        log("POST\u304C\u6642\u9593\u5207\u308C", path);
+        resolve({ ok: false, timeout: true });
+      }, POST_TIMEOUT_MS);
+      postOnceRaw(path, data).then((r) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve(r);
+      });
     });
   }
   const QUEUE_STORE = "smm-pending";
@@ -236,12 +254,19 @@
     return status === 400 || status === 404 || status === 413 || status === 422;
   }
   let flushing = false;
+  let flushStartedAt = 0;
   let lastFlushAt = 0;
+  const FLUSH_STALE_MS = 9e4;
   function flush(force) {
     const now = Date.now();
+    if (flushing && now - flushStartedAt > FLUSH_STALE_MS) {
+      log("\u518D\u9001\u51E6\u7406\u304C\u56FA\u307E\u3063\u3066\u3044\u305F\u305F\u3081\u89E3\u9664\u3057\u307E\u3059");
+      flushing = false;
+    }
     if (flushing) return Promise.resolve();
     if (!force && now - lastFlushAt < RETRY_INTERVAL_MS) return Promise.resolve();
     flushing = true;
+    flushStartedAt = now;
     lastFlushAt = now;
     const q = loadQueue().filter((it) => now - it.at < MAX_AGE_MS);
     if (q.length === 0) {

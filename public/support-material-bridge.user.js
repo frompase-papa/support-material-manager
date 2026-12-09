@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         支援教材 学習記録ブリッジ
 // @namespace    support-material-manager
-// @version      2.2.0
+// @version      2.2.1
 // @description  brain-program の学習開始・結果を支援教材管理アプリへ自動送信します（拡張機能版と同じ動き）。
 // @author       支援教材管理アプリ
 // @match        *://*/*
@@ -40,7 +40,7 @@
 
   // ここと @version は必ず揃える。Tampermonkey は @version を見て自動更新するため、
   // 揃っていないと「画面には新しい番号が出るのに更新が配られない」状態になる。
-  const VERSION = "2.2.0";
+  const VERSION = "2.2.1";
 
   /**
    * 長押しで出るメニュー・文字選択を止める。
@@ -281,7 +281,7 @@
   // ---- 送信 ----
   // GM_xmlhttpRequest があればそちらを使う（サイト側のCSPに邪魔されないため）。
   // 無ければ通常の fetch で送る（APIはCORSを許可している）
-  function postOnce(path, data) {
+  function postOnceRaw(path, data) {
     if (!apiKey) {
       log("APIキーが未設定のため送信しません");
       return Promise.resolve({ ok: false, noKey: true });
@@ -318,6 +318,30 @@
         log("POST失敗", path, e);
         return { ok: false };
       });
+  }
+
+  // 通信が詰まって返事が来ないとき、いつまでも待たないための上限（ミリ秒）。
+  // 教室で何台も同時に使うと通信が詰まり、返事が来ないまま止まることがある。
+  // 止まったままだと「失敗」にも「成功」にもならず、未送信として保存されないため、
+  // 結果画面を離れた時点で記録が失われていた。時間切れは失敗として扱い、保存して再送する。
+  const POST_TIMEOUT_MS = 15000;
+
+  function postOnce(path, data) {
+    return new Promise((resolve) => {
+      let done = false;
+      const timer = setTimeout(() => {
+        if (done) return;
+        done = true;
+        log("POSTが時間切れ", path);
+        resolve({ ok: false, timeout: true });
+      }, POST_TIMEOUT_MS);
+      postOnceRaw(path, data).then((r) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve(r);
+      });
+    });
   }
 
   // ---- 未送信データの保存と自動再送 ----
@@ -374,14 +398,22 @@
   }
 
   let flushing = false;
+  let flushStartedAt = 0;
   let lastFlushAt = 0;
+  /** 再送処理がこれ以上続いたら、固まったとみなして解除する */
+  const FLUSH_STALE_MS = 90000;
 
   /** 溜まっている未送信データを順に送る */
   function flush(force) {
     const now = Date.now();
+    if (flushing && now - flushStartedAt > FLUSH_STALE_MS) {
+      log("再送処理が固まっていたため解除します");
+      flushing = false;
+    }
     if (flushing) return Promise.resolve();
     if (!force && now - lastFlushAt < RETRY_INTERVAL_MS) return Promise.resolve();
     flushing = true;
+    flushStartedAt = now;
     lastFlushAt = now;
 
     const q = loadQueue().filter((it) => now - it.at < MAX_AGE_MS);

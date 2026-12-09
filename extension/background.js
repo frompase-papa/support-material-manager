@@ -29,6 +29,10 @@ const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const RETRY_INTERVAL_MS = 20000;
 /** 1回の再送処理で、連続何件失敗したら打ち切るか */
 const MAX_CONSECUTIVE_FAIL = 3;
+/** 1回の送信を待つ上限 */
+const POST_TIMEOUT_MS = 15000;
+/** 再送処理がこれ以上続いたら、固まったとみなして解除する */
+const FLUSH_STALE_MS = 90000;
 
 function log(...a) {
   console.log("[学習記録ブリッジ]", ...a);
@@ -92,7 +96,11 @@ async function postOnce(path, data) {
     return { ok: false, error: "not configured" };
   }
   try {
+    // 通信が詰まって返事が来ないとき、いつまでも待たない（時間切れは失敗として保存・再送）
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), POST_TIMEOUT_MS);
     const res = await fetch(API_BASE + path, {
+      signal: ctrl.signal,
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -101,6 +109,7 @@ async function postOnce(path, data) {
       body: JSON.stringify(data),
     });
     const json = await res.json().catch(() => ({}));
+    clearTimeout(timer);
     log("POST", path, res.status, json);
     return { ok: res.ok, status: res.status, json };
   } catch (e) {
@@ -110,14 +119,17 @@ async function postOnce(path, data) {
 }
 
 let flushing = false;
+let flushStartedAt = 0;
 let lastFlushAt = 0;
 
 /** 溜まっている未送信データを順に送る */
 async function flush(force) {
   const now = Date.now();
+  if (flushing && now - flushStartedAt > FLUSH_STALE_MS) flushing = false;
   if (flushing) return;
   if (!force && now - lastFlushAt < RETRY_INTERVAL_MS) return;
   flushing = true;
+  flushStartedAt = now;
   lastFlushAt = now;
   try {
     const q = (await loadQueue()).filter((it) => now - it.at < MAX_AGE_MS);
