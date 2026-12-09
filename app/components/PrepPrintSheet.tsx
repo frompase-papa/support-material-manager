@@ -116,18 +116,30 @@ export function PrepPrintPage({
     const byTime = (a: PlanChild, b: PlanChild) =>
       (a.leaveTime ?? "").localeCompare(b.leaveTime ?? "") || ja(a.furigana || a.name, b.furigana || b.name);
 
-    const byHour = new Map<string, PlanChild[]>();
+    // 17:00 と 17:30 は別の列に分ける（時刻ごとにまとめる）
+    const byTime2 = new Map<string, PlanChild[]>();
     for (const c of visiblePlan) {
-      const h = c.leaveTime ? String(Number(c.leaveTime.split(":")[0])) : "";
-      byHour.set(h, [...(byHour.get(h) ?? []), c]);
+      let key = "";
+      if (c.leaveTime) {
+        const [hh, mm] = c.leaveTime.split(":");
+        key = `${Number(hh)}:${(mm ?? "00").padStart(2, "0").slice(0, 2)}`;
+      }
+      byTime2.set(key, [...(byTime2.get(key) ?? []), c]);
     }
-    return [...byHour.entries()]
-      .sort(([a], [b]) => (a === "" ? 1 : b === "" ? -1 : Number(a) - Number(b)))
-      .map(([hour, kids]) => ({
-        label: hour === "" ? "時刻なし" : `${hour}じ`,
-        kids: kids.sort(byTime),
-        showTime: false,
-      }));
+    const minutes = (k: string) => {
+      const [h, m] = k.split(":");
+      return Number(h) * 60 + Number(m);
+    };
+    return [...byTime2.entries()]
+      .sort(([a], [b]) => (a === "" ? 1 : b === "" ? -1 : minutes(a) - minutes(b)))
+      .map(([key, kids]) => {
+        const [h, m] = key.split(":");
+        return {
+          label: key === "" ? "時刻なし" : m === "00" ? `${h}じ` : `${h}じ${m}分`,
+          kids: kids.sort(byTime),
+          showTime: false,
+        };
+      });
   }, [visiblePlan, kind]);
 
   const title = PREP_TITLE[kind];
