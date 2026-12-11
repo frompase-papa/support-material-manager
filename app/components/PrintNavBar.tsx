@@ -8,6 +8,11 @@ import { useState } from "react";
  *   本日のカリキュラム / タブレット記録（トップ） / 翌日準備 / 印刷
  * （プレビューを閉じるのは「翌日準備」＝一つ前の画面に戻る、で兼ねる）
  */
+function isIos(): boolean {
+  const ua = navigator.userAgent;
+  return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+}
+
 export function PrintNavBar({
   onPrep,
   extra,
@@ -42,7 +47,8 @@ export function PrintNavBar({
     }
     window.setTimeout(() => {
       window.removeEventListener("beforeprint", mark);
-      if (!started) setHint(true);
+      // iPhone / iPad は印刷画面が出たか外から確かめにくいので、タップのたびに代わりの手順も出す
+      if (!started || isIos()) setHint(true);
     }, 1200);
   };
 
@@ -70,9 +76,8 @@ export function PrintNavBar({
       </button>
       {hint && (
         <p className="w-full rounded-lg bg-amber-100 px-3 py-2 text-xs text-amber-900">
-          印刷画面が開きませんでした。iPhone / iPad では、Safari でこのページを開き、
-          画面下の共有ボタン（□↑）→「プリント」を選んでください。
-          （Chrome やホーム画面から開いている場合は、Safari で開き直してください）
+          印刷画面が開かないときは、共有ボタン（□↑）→「プリント」を選んでください。
+          この画面のまま印刷できます。それでも出ないときは、Safari でこのページを開き直してください。
         </p>
       )}
     </div>
