@@ -8,6 +8,14 @@ import { useState } from "react";
  *   本日のカリキュラム / タブレット記録（トップ） / 翌日準備 / 印刷
  * （プレビューを閉じるのは「翌日準備」＝一つ前の画面に戻る、で兼ねる）
  */
+/** ホーム画面から開いたアプリ（iOS）。ここでは window.print() が働かない */
+function isStandalone(): boolean {
+  return (
+    (navigator as Navigator & { standalone?: boolean }).standalone === true ||
+    window.matchMedia("(display-mode: standalone)").matches
+  );
+}
+
 function isIos(): boolean {
   const ua = navigator.userAgent;
   return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
@@ -23,6 +31,49 @@ export function PrintNavBar({
   extra?: React.ReactNode;
 }) {
   const [hint, setHint] = useState(false);
+  const [files, setFiles] = useState<File[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [shareError, setShareError] = useState("");
+
+  /** ホーム画面のアプリ用：用紙を画像にして、共有メニュー（→プリント）へ渡す */
+  const makeImages = async () => {
+    setBusy(true);
+    setShareError("");
+    try {
+      const { toPng } = await import("html-to-image");
+      const sheets = Array.from(
+        document.querySelectorAll<HTMLElement>(".day-print-sheet, #week-print-sheet")
+      );
+      const out: File[] = [];
+      for (let i = 0; i < sheets.length; i++) {
+        const url = await toPng(sheets[i], {
+          pixelRatio: 2,
+          backgroundColor: "#ffffff",
+          style: { boxShadow: "none", margin: "0" },
+        });
+        const blob = await (await fetch(url)).blob();
+        out.push(new File([blob], `印刷用${i + 1}.png`, { type: "image/png" }));
+      }
+      if (out.length === 0) throw new Error("no sheet");
+      setFiles(out);
+    } catch {
+      setShareError("印刷用の画像を作れませんでした。Safari で開いて試してください。");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** 共有メニューを開く（タップ直後でないと開けないので、画像作成とは別のボタンにしている） */
+  const shareImages = async () => {
+    if (!files) return;
+    try {
+      await navigator.share({ files });
+    } catch (e) {
+      if ((e as Error).name !== "AbortError") {
+        setShareError("共有メニューを開けませんでした。Safari で開いて試してください。");
+      }
+    }
+  };
 
   /**
    * 印刷を開く。iPhone / iPad では window.print() が何も起きないことがある
@@ -31,6 +82,11 @@ export function PrintNavBar({
    */
   const handlePrint = () => {
     setHint(false);
+    setFiles(null);
+    if (isIos() && isStandalone()) {
+      void makeImages();
+      return;
+    }
     let started = false;
     const mark = () => {
       started = true;
@@ -74,6 +130,30 @@ export function PrintNavBar({
       >
         🖨 印刷
       </button>
+      {busy && (
+        <p className="w-full rounded-lg bg-amber-100 px-3 py-2 text-xs text-amber-900">
+          印刷用の画像を作っています…
+        </p>
+      )}
+      {files && (
+        <div className="w-full rounded-lg bg-amber-100 px-3 py-2 text-xs text-amber-900">
+          <p className="mb-2">
+            印刷用の画像ができました（{files.length}枚）。下のボタン →「プリント」を選んでください。
+            用紙は A4 を選びます。
+          </p>
+          <button
+            type="button"
+            onClick={shareImages}
+            className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-bold text-white"
+            style={{ touchAction: "manipulation" }}
+          >
+            📤 共有メニューを開く（→プリント）
+          </button>
+        </div>
+      )}
+      {shareError && (
+        <p className="w-full rounded-lg bg-red-100 px-3 py-2 text-xs text-red-900">{shareError}</p>
+      )}
       {hint && (
         <p className="w-full rounded-lg bg-amber-100 px-3 py-2 text-xs text-amber-900">
           印刷画面が開かないときは、共有ボタン（□↑）→「プリント」を選んでください。
