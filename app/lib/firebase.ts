@@ -63,3 +63,13 @@ export function saveWorkspace(id: string, name: string) {
     /* 保存できなくても、既定の置き場で動く */
   }
 }
+
+/**
+ * 教室ごとの、アセスメントシートの初期URL。
+ * 画面で登録されていない教室は、ここのURLを全端末で使う（画面で登録すればそちらが優先）。
+ * 置き場の名前は getWorkspaceId() と同じ。"default" は最初の教室（西宮南昭和町教室）。
+ */
+export const DEFAULT_ASSESSMENT_URLS: Record<string, string> = {
+  default:
+    "https://docs.google.com/spreadsheets/d/1tI5TqkT6xp-z1QlULHiqNW9pLCxbwTKNGG-tBuV1K9c/edit?gid=1894412863#gid=1894412863",
+};

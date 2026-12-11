@@ -7,7 +7,7 @@ import {
   runTransaction,
   serverTimestamp,
 } from "firebase/firestore";
-import { db, getWorkspaceId } from "@/app/lib/firebase";
+import { DEFAULT_ASSESSMENT_URLS, db, getWorkspaceId } from "@/app/lib/firebase";
 import {
   DEFAULT_STUDENT_TYPE,
   colorForName,
@@ -933,6 +933,11 @@ export function useAttendanceStore(): AttendanceStore {
     });
   }, []);
 
+  // 登録が無い教室は、教室ごとの初期URLを使う。端末の記録（教室）は読み込み後にしか
+  // 使えないので、読み込み前は出さない（画面の食い違いを防ぐ）
+  const effectiveAssessmentUrl =
+    assessmentUrl || (hydrated ? DEFAULT_ASSESSMENT_URLS[getWorkspaceId()] ?? "" : "");
+
   const setAssessmentUrl = useCallback((url: string) => {
     setAssessmentUrlState(url.trim());
   }, []);
@@ -980,7 +985,7 @@ export function useAttendanceStore(): AttendanceStore {
     removeAssignment,
     getNote,
     setNote,
-    assessmentUrl,
+    assessmentUrl: effectiveAssessmentUrl,
     setAssessmentUrl,
     supportPrograms,
     getSupportProgramById,
