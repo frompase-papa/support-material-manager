@@ -15,7 +15,7 @@ function makeEl(tag) {
     addEventListener() {}, remove() {},
   };
 }
-function run({ hostname, hash, owner, gmStore }) {
+function run({ hostname, hash, owner, gmStore, path = "", xhr, session }) {
   const gm = Object.assign({}, gmStore);
   const byId = new Map();
   const body = makeEl("body");
@@ -33,17 +33,21 @@ function run({ hostname, hash, owner, gmStore }) {
   const sandbox = {
     console: { log() {}, warn() {}, error() {} },
     document: doc,
-    location: { hostname, hash, href: `https://${hostname}/${hash}`, search: "" },
+    location: { hostname, hash, href: `https://${hostname}/${path}${hash}`, search: "" },
     window: { addEventListener() {}, __smm: 1 },
-    setTimeout: (f) => { timers.push(f); return timers.length; },
+    setTimeout: (f, ms) => { f.__ms = ms; timers.push(f); return timers.length; },
     setInterval: (f) => timers.push(f),
     clearTimeout() {}, alert() {},
-    sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    sessionStorage: { getItem: (k) => (session && k in session ? session[k] : null), setItem(k, v) { if (session) session[k] = v; }, removeItem() {} },
     MutationObserver: class { observe() {} },
     URLSearchParams: URLSearchParams,
     GM_getValue: (k, d) => (k in gm ? gm[k] : d !== undefined ? d : ""),
     GM_setValue: (k, v) => { gm[k] = v; }, GM_registerMenuCommand() {},
-    GM_xmlhttpRequest() {},
+    GM_xmlhttpRequest(o) {
+      if (typeof xhr === "function") o.onload({ status: xhr(o.url), responseText: "" });
+      else if (typeof xhr === "number") o.onload({ status: xhr, responseText: "" });
+      else if (xhr === "error") o.onerror(new Error("net"));
+    },
   };
   sandbox.self = sandbox; sandbox.globalThis = sandbox;
   // appendChild で id を登録できるようにする
@@ -51,8 +55,8 @@ function run({ hostname, hash, owner, gmStore }) {
   body.appendChild = (c) => { if (c.id) byId.set(c.id, c); return origAppend(c); };
   vm.createContext(sandbox);
   let error = null;
-  try { vm.runInContext(code, sandbox); for (const f of timers.slice(0, 50)) { try { f(); } catch {} } } catch (e) { error = e; }
-  return { error, byId, body, html, gm };
+  try { vm.runInContext(code, sandbox); for (const f of timers.slice(0, 50)) { if (f.__ms === 15000) continue; try { f(); } catch {} } } catch (e) { error = e; }
+  return { error, byId, body, html, gm, timers, sandbox };
 }
 
 const out = [];
@@ -196,6 +200,60 @@ const check = (n, ok, x = "") => out.push(`${ok ? "PASS" : "**FAIL**"}  ${n}${x 
     !r.byId.get("smm-blocked") && r.byId.size === 0,
     `要素数=${r.byId.size}`
   );
+}
+
+// 13) ホーム画面：キー未設定なら、確認カードで職員に知らせる
+{
+  const r = run({ hostname: "www.brain-program-001.com", hash: "", path: "home" });
+  const c = r.byId.get("smm-home-card");
+  check("ホーム画面で確認カードが出る", !!c);
+  if (c) check("キー未設定なら案内が出る", /せっていが ありません/.test(c.__t.textContent), c.__t.textContent);
+}
+const tick = () => new Promise((res) => setTimeout(res, 20));
+const homeCard = async (opts) => {
+  const r = run({ hostname: "www.brain-program-001.com", hash: "", path: "home", gmStore: { "smm-api-key": "k" }, ...opts });
+  await tick();
+  for (const f of r.timers.slice(0, 50)) { if (f.__ms === 15000) continue; try { f(); } catch {} }
+  return r.byId.get("smm-home-card");
+};
+// 14) サーバーの確認が通れば「記録できます」
+{
+  const c = await homeCard({ xhr: 200 });
+  check("確認OKなら「記録できます」と出る", !!c && /記録できます/.test(c.__d.textContent) && /いまから 記録を おこないます/.test(c.__t.textContent), c ? c.__t.textContent + " / " + c.__d.textContent : "カードなし");
+}
+// 15) 通らないとき：理由を出す
+{
+  const c1 = await homeCard({ xhr: 401 });
+  check("鍵が違うと理由が出る", !!c1 && /記録できません/.test(c1.__t.textContent) && /APIキーが違います/.test(c1.__d.textContent), c1 ? c1.__d.textContent : "カードなし");
+  const c2 = await homeCard({ xhr: "error" });
+  check("通信できないと理由が出る", !!c2 && /通信できません/.test(c2.__d.textContent), c2 ? c2.__d.textContent : "カードなし");
+  const c3 = await homeCard({ xhr: 500 });
+  check("サーバー不調だと理由が出る", !!c3 && /サーバーの不調/.test(c3.__d.textContent), c3 ? c3.__d.textContent : "カードなし");
+}
+// 16) 確認OKでも未送信が残っていれば、緑にしない
+{
+  const pending = JSON.stringify([{ path: "/api/study/finish", data: {}, at: Date.now(), tries: 1 }]);
+  // 確認（ping）は通るが、溜まっている記録の再送は通らない状況
+  const c = await homeCard({ xhr: (u) => (/ping/.test(u) ? 200 : 500), gmStore: { "smm-api-key": "k", "smm-pending": pending } });
+  check("未送信が残っていれば記録できますと言わない", !!c && !/記録できます/.test(c.__d.textContent) && /未送信 1件/.test(c.__d.textContent), c ? c.__d.textContent : "カードなし");
+}
+// 17) 問題・結果の画面ではカードを出さない（学習の邪魔をしない）
+{
+  const r1 = run({ hostname: "www.brain-program-001.com", hash: "", path: "V030501", gmStore: { "smm-api-key": "k" } });
+  check("問題の画面ではカードを出さない", !r1.byId.get("smm-home-card"));
+  const r2 = run({ hostname: "www.brain-program-001.com", hash: "", path: "V030002M", gmStore: { "smm-api-key": "k" } });
+  check("結果の画面ではカードを出さない", !r2.byId.get("smm-home-card"));
+}
+// 18) 四隅を覆わず、触れない
+{
+  const c = await homeCard({ xhr: 200 });
+  check("カードは触れず、四隅にかからない", !!c && /pointer-events:none/.test(c.style.cssText) && /left:50%/.test(c.style.cssText) && /top:34px/.test(c.style.cssText));
+}
+// 19) 「出した」印は、実際に出すまで付けない（ログイン画面で見送って印だけ残る不具合）
+{
+  const session = {};
+  const r = run({ hostname: "www.brain-program-001.com", hash: "", gmStore: { "smm-api-key": "k" }, session });
+  check("ポップアップが出ない場合は印を付けない", !r.byId.get("smm-start-popup") ? !session["smm-start-popup-shown"] : true);
 }
 
 console.log(out.join("\n"));

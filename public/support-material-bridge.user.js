@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         支援教材 学習記録ブリッジ
 // @namespace    support-material-manager
-// @version      2.2.1
+// @version      2.3.0
 // @description  brain-program の学習開始・結果を支援教材管理アプリへ自動送信します（拡張機能版と同じ動き）。
 // @author       支援教材管理アプリ
 // @match        *://*/*
@@ -40,7 +40,7 @@
 
   // ここと @version は必ず揃える。Tampermonkey は @version を見て自動更新するため、
   // 揃っていないと「画面には新しい番号が出るのに更新が配られない」状態になる。
-  const VERSION = "2.2.1";
+  const VERSION = "2.3.0";
 
   /**
    * 長押しで出るメニュー・文字選択を止める。
@@ -953,16 +953,161 @@
       return;
     }
 
-    // ここから下は「動いています」のお知らせなので、1タブにつき1回でよい
+    // ここから下は「動いています」のお知らせなので、1タブにつき1回でよい。
+    // ★ 「出した」印は、実際に出す直前に付けること。
+    //   先に印を付けてからログイン画面で見送ると、一度も出ないまま印だけ残り、
+    //   そのタブでは二度と出なくなる（ログイン直後の画面遷移で起きていた）。
     try {
       if (sessionStorage.getItem(POPUP_SHOWN_KEY)) return;
-      sessionStorage.setItem(POPUP_SHOWN_KEY, "1");
     } catch {
       // sessionStorageが使えない環境では毎回の表示を避けるため出さない
       return;
     }
     if (isLoginScreen()) return;
+    try {
+      sessionStorage.setItem(POPUP_SHOWN_KEY, "1");
+    } catch {
+      return;
+    }
     showStartPopup();
+  }
+
+  // ---- ホーム画面の「いまから記録を行います」カード（v2.3.0〜） ----
+  // 画面すみの小さな「📡 記録中」だけでは、職員が「本当に記録できているか」を
+  // 判断できず、記録が取れないまま学習が進んでしまった（2026-12-12）。
+  // 学習中ではない画面（ログイン・生徒選択などのホーム画面）では、大きなカードで
+  // 「いまから記録を行います」と出し、サーバーへ実際に問い合わせた結果
+  // （記録できる／できない、できない理由）を見せる。
+  // ★ カードは触れない（pointer-events:none）ので、サイト側の操作は邪魔しない。
+  // ★ 四隅は覆わない（brain-program の強制終了が四隅の操作のため）。
+  // ★ 問題・結果の画面では出さない（学習の邪魔をしないため）。
+  const HOME_CHECK_MS = 60000; // ホーム画面にいる間、この間隔で確かめ直す
+  const home = { state: "idle", at: 0, status: 0, running: false };
+
+  /** 問題・結果の画面（記録している最中の画面）かどうか */
+  function isLearningScreen() {
+    return (
+      CONFIG.startUrlPattern.test(location.href) ||
+      CONFIG.resultUrlPattern.test(location.href) ||
+      lastFinishSig !== ""
+    );
+  }
+
+  function runHomeCheck() {
+    if (home.running) return;
+    home.running = true;
+    postOnce("/api/study/ping", {}).then((r) => {
+      home.running = false;
+      home.at = Date.now();
+      home.status = (r && r.status) || 0;
+      if (r && r.ok) home.state = "ok";
+      else if (r && r.noKey) home.state = "nokey";
+      else if (r && r.status === 401) home.state = "badkey";
+      else if (r && r.timeout) home.state = "timeout";
+      else if (r && r.status) home.state = "server";
+      else home.state = "offline";
+    });
+  }
+
+  function hhmm(t) {
+    const d = new Date(t);
+    return (d.getHours() < 10 ? "0" : "") + d.getHours() + ":" + (d.getMinutes() < 10 ? "0" : "") + d.getMinutes();
+  }
+
+  /** カードに出す内容を決める。tone: ok=緑 / wait=青 / ng=赤 / warn=橙 */
+  function homeCardContent() {
+    const pending = pendingCount();
+    if (!apiKey) {
+      return {
+        tone: "warn",
+        title: "⚠ 記録の せっていが ありません",
+        detail: "APIキーが未設定です。上の帯を押して、職員がキーを入力してください。",
+      };
+    }
+    if (home.state === "idle" || (home.state === "checking")) {
+      return { tone: "wait", title: "📡 いまから 記録を おこないます", detail: "記録できるか 確認しています…" };
+    }
+    if (home.state === "ok" && pending === 0) {
+      return {
+        tone: "ok",
+        title: "📡 いまから 記録を おこないます ✅",
+        detail: "記録できます（通信・キー確認OK " + hhmm(home.at) + "）。このまま始めてください。",
+      };
+    }
+    if (home.state === "ok") {
+      return {
+        tone: "ng",
+        title: "⚠ 送れていない記録が あります",
+        detail: "未送信 " + pending + "件。自動で送り直しています。消えない場合は職員を呼んでください。",
+      };
+    }
+    const why = {
+      badkey: "APIキーが違います（401）。職員がキーを入れ直してください。",
+      timeout: "サーバーから返事がありません。通信が混んでいます。",
+      server: "サーバーの不調です（コード " + home.status + "）。職員に伝えてください。",
+      offline: "通信できません。Wi-Fiを確認してください。",
+    };
+    return {
+      tone: "ng",
+      title: "⚠ いま 記録できません",
+      detail: (why[home.state] || "原因不明です。") + "（" + hhmm(home.at) + "に確認）",
+    };
+  }
+
+  const HOME_TONE_BG = {
+    ok: "rgba(5,150,105,.97)",
+    wait: "rgba(37,99,235,.97)",
+    ng: "rgba(220,38,38,.97)",
+    warn: "rgba(217,119,6,.97)",
+  };
+
+  function paintHomeCard() {
+    const existing = document.getElementById("smm-home-card");
+    if (isLearningScreen()) {
+      if (existing) existing.remove();
+      return;
+    }
+    const root = uiRoot();
+    if (!root) return;
+
+    // 確かめる：初回と、一定時間ごと。ホーム画面に戻るたびに確かめ直す
+    if (apiKey && !home.running && (home.state === "idle" || Date.now() - home.at > HOME_CHECK_MS)) {
+      if (home.state === "idle") home.state = "checking";
+      runHomeCheck();
+    }
+
+    let el = existing;
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "smm-home-card";
+      const side = CORNER_PX + 16;
+      el.style.cssText =
+        "position:fixed;top:34px;left:50%;transform:translateX(-50%);" +
+        "z-index:2147483646;width:min(560px,calc(100vw - " + side * 2 + "px));" +
+        "box-sizing:border-box;padding:12px 18px;border-radius:16px;color:#fff;" +
+        "text-align:center;font:400 14px/1.6 sans-serif;" +
+        "box-shadow:0 4px 18px rgba(0,0,0,.4);" +
+        "pointer-events:none;user-select:none;";
+      const t = document.createElement("div");
+      t.style.cssText = "font-size:22px;font-weight:700;";
+      const d = document.createElement("div");
+      d.style.cssText = "font-size:14px;margin-top:2px;";
+      el.appendChild(t);
+      el.appendChild(d);
+      el.__t = t;
+      el.__d = d;
+    }
+    // 全画面の出入りで置き場所が変わるので、毎回いまの置き場所へ付け替える
+    if (el.parentElement !== root) root.appendChild(el);
+
+    const c = homeCardContent();
+    if (el.__t.textContent !== c.title) el.__t.textContent = c.title;
+    if (el.__d.textContent !== c.detail) el.__d.textContent = c.detail;
+    const bg = HOME_TONE_BG[c.tone];
+    if (el.__bg !== bg) {
+      el.__bg = bg;
+      el.style.background = bg;
+    }
   }
 
   // ---- ページからの読み取り ----
@@ -1194,6 +1339,7 @@
   let lastUrl = location.href;
   setInterval(() => {
     paintIndicator(); // 消えないように毎回確保しつつ、未送信の件数も反映
+    paintHomeCard(); // ホーム画面では「いまから記録を行います」を大きく出す
     flush(); // 溜まっているぶんの再送（内側で間隔を見ている）
     updateGate(); // 送れない状態が続いていれば画面を止める／直れば自動で消す
     if (location.href !== lastUrl) {
@@ -1211,6 +1357,7 @@
   ["fullscreenchange", "webkitfullscreenchange"].forEach((ev) =>
     document.addEventListener(ev, () => {
       paintIndicator();
+      paintHomeCard();
       updateGate();
       const popup = document.getElementById("smm-start-popup");
       const root = uiRoot();
@@ -1228,6 +1375,7 @@
 
   // 帯はこの後 700ms ごとにも描き直すが、待たずにすぐ出す
   paintIndicator();
+  paintHomeCard();
   suppressLongPressMenu();
 
   // キーが未設定のうちは、1回だけブラウザ標準のダイアログでも知らせる。

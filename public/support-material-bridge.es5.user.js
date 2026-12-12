@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         支援教材 学習記録ブリッジ（旧ブラウザ対応版）
 // @namespace    support-material-manager
-// @version      2.2.1
+// @version      2.3.0
 // @description  brain-program の学習開始・結果を支援教材管理アプリへ自動送信します（拡張機能版と同じ動き）。
 // @author       支援教材管理アプリ
 // @match        *://*/*
@@ -19,7 +19,7 @@
 "use strict";
 (function() {
   "use strict";
-  const VERSION = "2.2.1";
+  const VERSION = "2.3.0";
   function suppressLongPressMenu() {
     const isEditable = (t) => {
       if (!t || !t.tagName) return false;
@@ -655,12 +655,121 @@
     }
     try {
       if (sessionStorage.getItem(POPUP_SHOWN_KEY)) return;
-      sessionStorage.setItem(POPUP_SHOWN_KEY, "1");
     } catch (e) {
       return;
     }
     if (isLoginScreen()) return;
+    try {
+      sessionStorage.setItem(POPUP_SHOWN_KEY, "1");
+    } catch (e) {
+      return;
+    }
     showStartPopup();
+  }
+  const HOME_CHECK_MS = 6e4;
+  const home = { state: "idle", at: 0, status: 0, running: false };
+  function isLearningScreen() {
+    return CONFIG.startUrlPattern.test(location.href) || CONFIG.resultUrlPattern.test(location.href) || lastFinishSig !== "";
+  }
+  function runHomeCheck() {
+    if (home.running) return;
+    home.running = true;
+    postOnce("/api/study/ping", {}).then((r) => {
+      home.running = false;
+      home.at = Date.now();
+      home.status = r && r.status || 0;
+      if (r && r.ok) home.state = "ok";
+      else if (r && r.noKey) home.state = "nokey";
+      else if (r && r.status === 401) home.state = "badkey";
+      else if (r && r.timeout) home.state = "timeout";
+      else if (r && r.status) home.state = "server";
+      else home.state = "offline";
+    });
+  }
+  function hhmm(t) {
+    const d = new Date(t);
+    return (d.getHours() < 10 ? "0" : "") + d.getHours() + ":" + (d.getMinutes() < 10 ? "0" : "") + d.getMinutes();
+  }
+  function homeCardContent() {
+    const pending = pendingCount();
+    if (!apiKey) {
+      return {
+        tone: "warn",
+        title: "\u26A0 \u8A18\u9332\u306E \u305B\u3063\u3066\u3044\u304C \u3042\u308A\u307E\u305B\u3093",
+        detail: "API\u30AD\u30FC\u304C\u672A\u8A2D\u5B9A\u3067\u3059\u3002\u4E0A\u306E\u5E2F\u3092\u62BC\u3057\u3066\u3001\u8077\u54E1\u304C\u30AD\u30FC\u3092\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
+      };
+    }
+    if (home.state === "idle" || home.state === "checking") {
+      return { tone: "wait", title: "\u{1F4E1} \u3044\u307E\u304B\u3089 \u8A18\u9332\u3092 \u304A\u3053\u306A\u3044\u307E\u3059", detail: "\u8A18\u9332\u3067\u304D\u308B\u304B \u78BA\u8A8D\u3057\u3066\u3044\u307E\u3059\u2026" };
+    }
+    if (home.state === "ok" && pending === 0) {
+      return {
+        tone: "ok",
+        title: "\u{1F4E1} \u3044\u307E\u304B\u3089 \u8A18\u9332\u3092 \u304A\u3053\u306A\u3044\u307E\u3059 \u2705",
+        detail: "\u8A18\u9332\u3067\u304D\u307E\u3059\uFF08\u901A\u4FE1\u30FB\u30AD\u30FC\u78BA\u8A8DOK " + hhmm(home.at) + "\uFF09\u3002\u3053\u306E\u307E\u307E\u59CB\u3081\u3066\u304F\u3060\u3055\u3044\u3002"
+      };
+    }
+    if (home.state === "ok") {
+      return {
+        tone: "ng",
+        title: "\u26A0 \u9001\u308C\u3066\u3044\u306A\u3044\u8A18\u9332\u304C \u3042\u308A\u307E\u3059",
+        detail: "\u672A\u9001\u4FE1 " + pending + "\u4EF6\u3002\u81EA\u52D5\u3067\u9001\u308A\u76F4\u3057\u3066\u3044\u307E\u3059\u3002\u6D88\u3048\u306A\u3044\u5834\u5408\u306F\u8077\u54E1\u3092\u547C\u3093\u3067\u304F\u3060\u3055\u3044\u3002"
+      };
+    }
+    const why = {
+      badkey: "API\u30AD\u30FC\u304C\u9055\u3044\u307E\u3059\uFF08401\uFF09\u3002\u8077\u54E1\u304C\u30AD\u30FC\u3092\u5165\u308C\u76F4\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
+      timeout: "\u30B5\u30FC\u30D0\u30FC\u304B\u3089\u8FD4\u4E8B\u304C\u3042\u308A\u307E\u305B\u3093\u3002\u901A\u4FE1\u304C\u6DF7\u3093\u3067\u3044\u307E\u3059\u3002",
+      server: "\u30B5\u30FC\u30D0\u30FC\u306E\u4E0D\u8ABF\u3067\u3059\uFF08\u30B3\u30FC\u30C9 " + home.status + "\uFF09\u3002\u8077\u54E1\u306B\u4F1D\u3048\u3066\u304F\u3060\u3055\u3044\u3002",
+      offline: "\u901A\u4FE1\u3067\u304D\u307E\u305B\u3093\u3002Wi-Fi\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002"
+    };
+    return {
+      tone: "ng",
+      title: "\u26A0 \u3044\u307E \u8A18\u9332\u3067\u304D\u307E\u305B\u3093",
+      detail: (why[home.state] || "\u539F\u56E0\u4E0D\u660E\u3067\u3059\u3002") + "\uFF08" + hhmm(home.at) + "\u306B\u78BA\u8A8D\uFF09"
+    };
+  }
+  const HOME_TONE_BG = {
+    ok: "rgba(5,150,105,.97)",
+    wait: "rgba(37,99,235,.97)",
+    ng: "rgba(220,38,38,.97)",
+    warn: "rgba(217,119,6,.97)"
+  };
+  function paintHomeCard() {
+    const existing = document.getElementById("smm-home-card");
+    if (isLearningScreen()) {
+      if (existing) existing.remove();
+      return;
+    }
+    const root = uiRoot();
+    if (!root) return;
+    if (apiKey && !home.running && (home.state === "idle" || Date.now() - home.at > HOME_CHECK_MS)) {
+      if (home.state === "idle") home.state = "checking";
+      runHomeCheck();
+    }
+    let el = existing;
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "smm-home-card";
+      const side = CORNER_PX + 16;
+      el.style.cssText = "position:fixed;top:34px;left:50%;transform:translateX(-50%);z-index:2147483646;width:min(560px,calc(100vw - " + side * 2 + "px));box-sizing:border-box;padding:12px 18px;border-radius:16px;color:#fff;text-align:center;font:400 14px/1.6 sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.4);pointer-events:none;user-select:none;";
+      const t = document.createElement("div");
+      t.style.cssText = "font-size:22px;font-weight:700;";
+      const d = document.createElement("div");
+      d.style.cssText = "font-size:14px;margin-top:2px;";
+      el.appendChild(t);
+      el.appendChild(d);
+      el.__t = t;
+      el.__d = d;
+    }
+    if (el.parentElement !== root) root.appendChild(el);
+    const c = homeCardContent();
+    if (el.__t.textContent !== c.title) el.__t.textContent = c.title;
+    if (el.__d.textContent !== c.detail) el.__d.textContent = c.detail;
+    const bg = HOME_TONE_BG[c.tone];
+    if (el.__bg !== bg) {
+      el.__bg = bg;
+      el.style.background = bg;
+    }
   }
   function getParams() {
     const p = new URLSearchParams(location.search);
@@ -827,6 +936,7 @@
   let lastUrl = location.href;
   setInterval(() => {
     paintIndicator();
+    paintHomeCard();
     flush();
     updateGate();
     if (location.href !== lastUrl) {
@@ -840,6 +950,7 @@
   ["fullscreenchange", "webkitfullscreenchange"].forEach(
     (ev) => document.addEventListener(ev, () => {
       paintIndicator();
+      paintHomeCard();
       updateGate();
       const popup = document.getElementById("smm-start-popup");
       const root = uiRoot();
@@ -853,6 +964,7 @@
   });
   mo.observe(document.documentElement, { childList: true, subtree: true });
   paintIndicator();
+  paintHomeCard();
   suppressLongPressMenu();
   let noticeShown = false;
   function notifyUnconfigured() {
