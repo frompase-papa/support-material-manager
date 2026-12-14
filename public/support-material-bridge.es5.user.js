@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         支援教材 学習記録ブリッジ（旧ブラウザ対応版）
 // @namespace    support-material-manager
-// @version      2.4.0
+// @version      2.5.0
 // @description  brain-program の学習開始・結果を支援教材管理アプリへ自動送信します（拡張機能版と同じ動き）。
 // @author       支援教材管理アプリ
 // @match        *://*/*
@@ -19,7 +19,7 @@
 "use strict";
 (function() {
   "use strict";
-  const VERSION = "2.4.0";
+  const VERSION = "2.5.0";
   function suppressLongPressMenu() {
     const isEditable = (t) => {
       if (!t || !t.tagName) return false;
@@ -225,7 +225,7 @@
   const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1e3;
   const RETRY_INTERVAL_MS = 1e4;
   const MAX_CONSECUTIVE_FAIL = 3;
-  const GATE_AFTER_MS = 2e4;
+  const GATE_AFTER_MS = 6e4;
   const NOID_AFTER_MS = 5e3;
   const RELEASE_HOLD_MS = 2e3;
   const SNOOZE_MS = 10 * 60 * 1e3;
@@ -383,8 +383,7 @@
     if (!el) return;
     if (el.__t) return;
     const pending = pendingCount();
-    const solving = CONFIG.startUrlPattern.test(location.href) && lastFinishSig === "";
-    el.style.display = solving && apiKey && pending === 0 ? "none" : "";
+    el.style.display = onFirstHome() ? "" : "none";
     if (!apiKey) {
       el.textContent = "\u26A0 API\u30AD\u30FC\u672A\u8A2D\u5B9A \uFF0D \u3053\u3053\u3092\u62BC\u3057\u3066\u5165\u529B";
       el.style.background = "rgba(217,119,6,.95)";
@@ -495,7 +494,7 @@
     const clip = crossClip();
     o.style.cssText = "position:fixed;top:0;left:0;right:0;bottom:0;z-index:2147483647;background:rgba(15,23,42,.96);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px " + (CORNER_PX + 16) + "px;text-align:center;font:400 18px/1.7 sans-serif;touch-action:none;-webkit-clip-path:" + clip + ";clip-path:" + clip + ";";
     const title = document.createElement("div");
-    title.textContent = "\u26A0 \u3044\u307E \u304D\u308D\u304F\u304C \u3068\u308C\u3066\u3044\u307E\u305B\u3093";
+    title.textContent = "\u26A0 \u9001\u4FE1\u3067\u304D\u307E\u305B\u3093";
     title.style.cssText = "font-size:30px;font-weight:700;color:#fca5a5;";
     const msg = document.createElement("div");
     msg.style.cssText = "font-size:22px;font-weight:700;";
@@ -652,6 +651,7 @@
   }
   function maybeShowStartPopup() {
     if (!document.body) return;
+    if (!onFirstHome()) return;
     if (!apiKey) {
       showStartPopup();
       return;
@@ -662,7 +662,6 @@
       return;
     }
     if (isLoginScreen()) return;
-    if (CONFIG.startUrlPattern.test(location.href)) return;
     try {
       sessionStorage.setItem(POPUP_SHOWN_KEY, "1");
     } catch (e) {
@@ -675,6 +674,49 @@
   function isLearningScreen() {
     return CONFIG.startUrlPattern.test(location.href) || CONFIG.resultUrlPattern.test(location.href) || lastFinishSig !== "";
   }
+  const HOME_DONE_KEY = "smm-home-done";
+  let memHomeDone = false;
+  function setHomeDone(done) {
+    memHomeDone = done;
+    try {
+      if (done) sessionStorage.setItem(HOME_DONE_KEY, "1");
+      else sessionStorage.removeItem(HOME_DONE_KEY);
+    } catch (e) {
+    }
+  }
+  function homeDone() {
+    try {
+      return memHomeDone || sessionStorage.getItem(HOME_DONE_KEY) === "1";
+    } catch (e) {
+      return memHomeDone;
+    }
+  }
+  function onFirstHome() {
+    if (isLoginScreen()) {
+      if (homeDone()) setHomeDone(false);
+      return true;
+    }
+    if (isLearningScreen()) {
+      if (CONFIG.startUrlPattern.test(location.href) || lastFinishSig !== "") {
+        setHomeDone(true);
+      }
+      return false;
+    }
+    return !homeDone();
+  }
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      for (let n = e.target; n; n = n.parentElement) {
+        if (String(n.id || "").indexOf("smm-") === 0) return;
+      }
+      if (isLoginScreen()) return;
+      setHomeDone(true);
+      paintIndicator();
+      paintHomeCard();
+    },
+    true
+  );
   function runHomeCheck() {
     if (home.running) return;
     home.running = true;
@@ -740,7 +782,7 @@
   };
   function paintHomeCard() {
     const existing = document.getElementById("smm-home-card");
-    if (isLearningScreen()) {
+    if (!onFirstHome()) {
       if (existing) existing.remove();
       return;
     }
@@ -888,7 +930,7 @@
     };
     log("\u958B\u59CB\u3092\u9001\u4FE1", payload);
     post("/api/study/start", payload).then((r) => {
-      if (!r || !r.ok) flashIndicator("\u26A0 \u9001\u4FE1\u5931\u6557\uFF08\u4FDD\u5B58\u3057\u3066\u9001\u308A\u76F4\u3057\u307E\u3059\uFF09", false);
+      log("\u958B\u59CB\u306E\u9001\u4FE1\u7D50\u679C", r && r.ok);
     });
   }
   function handleFinish() {
@@ -924,10 +966,7 @@
     post("/api/study/finish", data).then((r) => {
       var _a, _b;
       const label = `${(_a = data.title) != null ? _a : "\u7D50\u679C"} ${(_b = data.score) != null ? _b : ""}\u70B9`;
-      flashIndicator(
-        r && r.ok ? `\u2713 \u9001\u4FE1: ${label}` : "\u26A0 \u9001\u4FE1\u5931\u6557\uFF08\u4FDD\u5B58\u3057\u3066\u9001\u308A\u76F4\u3057\u307E\u3059\uFF09",
-        r && r.ok
-      );
+      if (r && r.ok) flashIndicator(`\u2713 \u9001\u4FE1: ${label}`, true);
     });
   }
   function handleAll() {

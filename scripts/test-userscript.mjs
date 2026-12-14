@@ -256,16 +256,27 @@ const homeCard = async (opts) => {
   check("ポップアップが出ない場合は印を付けない", !r.byId.get("smm-start-popup") ? !session["smm-start-popup-shown"] : true);
 }
 
-// 20) 問題を解いている最中は帯を出さない。ホーム画面と結果の画面では出す
+// 20) 帯とカードは最初のホーム画面だけ
 {
-  const shown = (path, gmStore = { "smm-api-key": "k" }) =>
-    run({ hostname: "www.brain-program-001.com", hash: "", path, gmStore }).byId.get("smm-rec-indicator")?.style.display !== "none";
-  check("問題の画面では帯を隠す", !shown("V030501"));
-  check("ホーム画面では帯を出す", shown("home"));
-  check("結果の画面では帯を出す", shown("V030002M"));
+  const boot = (path, session, gmStore = { "smm-api-key": "k" }) => {
+    const r = run({ hostname: "www.brain-program-001.com", hash: "", path, gmStore, session });
+    return {
+      pill: r.byId.get("smm-rec-indicator")?.style.display !== "none",
+      card: !!r.byId.get("smm-home-card"),
+    };
+  };
+  const session = {};
+  const first = boot("home", session);
+  check("最初のホーム画面では帯とカードを出す", first.pill && first.card);
+  const solving = boot("V030501", session);
+  check("問題の画面では帯もカードも出さない", !solving.pill && !solving.card);
+  const reading = boot("reading", session);
+  check("問題を始めた後は、番号の形が違う文章問題でも出さない", !reading.pill && !reading.card);
   const pending = JSON.stringify([{ path: "/api/study/finish", data: {}, at: Date.now(), tries: 1 }]);
-  check("未送信があれば問題の画面でも帯を出す", shown("V030501", { "smm-api-key": "k", "smm-pending": pending }));
-  check("キー未設定なら問題の画面でも帯を出す", shown("V030501", {}));
+  const p = boot("reading", session, { "smm-api-key": "k", "smm-pending": pending });
+  check("未送信があっても、問題の画面に帯は出さない", !p.pill && !p.card);
+  const touched = boot("reading", { "smm-home-done": "1" });
+  check("ホーム画面を触った後は出さない", !touched.pill && !touched.card);
 }
 
 console.log(out.join("\n"));

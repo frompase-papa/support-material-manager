@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         支援教材 学習記録ブリッジ
 // @namespace    support-material-manager
-// @version      2.4.0
+// @version      2.5.0
 // @description  brain-program の学習開始・結果を支援教材管理アプリへ自動送信します（拡張機能版と同じ動き）。
 // @author       支援教材管理アプリ
 // @match        *://*/*
@@ -40,7 +40,7 @@
 
   // ここと @version は必ず揃える。Tampermonkey は @version を見て自動更新するため、
   // 揃っていないと「画面には新しい番号が出るのに更新が配られない」状態になる。
-  const VERSION = "2.4.0";
+  const VERSION = "2.5.0";
 
   /**
    * 長押しで出るメニュー・文字選択を止める。
@@ -358,7 +358,7 @@
   // ---- 送れないときに作業を止める（v2.2.0〜） ----
   // 帯が赤くなるだけでは気づかれず、記録が取れないまま学習が進んでしまった。
   // そこで、送れない状態が続いたら画面を覆って、生徒が先へ進めないようにする。
-  const GATE_AFTER_MS = 20000; // 送れないまま、これだけ経ったら止める（一瞬の通信の乱れでは止めない）
+  const GATE_AFTER_MS = 60000; // 送れないまま、これだけ経ったら止める（一瞬の通信の乱れでは止めない）
   const NOID_AFTER_MS = 5000; // 生徒の番号が読めない状態が、これだけ続いたら止める
   const RELEASE_HOLD_MS = 2000; // 職員が解除するときの長押しの長さ
   const SNOOZE_MS = 10 * 60 * 1000; // 解除したあと、この間は止めない
@@ -581,11 +581,9 @@
     if (!el) return;
     if (el.__t) return; // 一時表示の最中は上書きしない
     const pending = pendingCount();
-    // 問題を解いている最中は出さない（v2.4.0〜）。出すのはホーム画面と結果が出た時だけ。
-    // ただし、記録できていない（キー未設定・未送信）ときは、問題の画面でも知らせる
-    const solving =
-      CONFIG.startUrlPattern.test(location.href) && lastFinishSig === "";
-    el.style.display = solving && apiKey && pending === 0 ? "none" : "";
+    // 出すのは最初のホーム画面だけ（v2.5.0〜）。帯が問題の文章を隠していたため。
+    // どうしても送れないときは、updateGate の「送信できません」が知らせる
+    el.style.display = onFirstHome() ? "" : "none";
     if (!apiKey) {
       el.textContent = "⚠ APIキー未設定 － ここを押して入力";
       el.style.background = "rgba(217,119,6,.95)";
@@ -729,7 +727,7 @@
       "-webkit-clip-path:" + clip + ";clip-path:" + clip + ";";
 
     const title = document.createElement("div");
-    title.textContent = "⚠ いま きろくが とれていません";
+    title.textContent = "⚠ 送信できません";
     title.style.cssText = "font-size:30px;font-weight:700;color:#fca5a5;";
 
     const msg = document.createElement("div");
@@ -950,6 +948,7 @@
 
   function maybeShowStartPopup() {
     if (!document.body) return;
+    if (!onFirstHome()) return; // 最初のホーム画面以外では出さない（文章を隠さない）
 
     // APIキーが未設定のうちは、条件を一切かけずに必ず出す。
     // 「一度出した」印（sessionStorage）で止めると、印だけ付いて本体が出なかった
@@ -970,7 +969,6 @@
       return;
     }
     if (isLoginScreen()) return;
-    if (CONFIG.startUrlPattern.test(location.href)) return; // 問題の画面では出さない
     try {
       sessionStorage.setItem(POPUP_SHOWN_KEY, "1");
     } catch {
@@ -999,6 +997,62 @@
       lastFinishSig !== ""
     );
   }
+
+  // ---- 最初のホーム画面かどうか（v2.5.0〜） ----
+  // 画面のURLでは見分けられない（文章を読む問題などは、問題の番号の形が違う）。
+  // そこで「ログインしてから、どこかを触るまで」を最初のホーム画面とする。
+  // ログイン画面に戻ったら、もう一度出せるようにする。
+  const HOME_DONE_KEY = "smm-home-done";
+  let memHomeDone = false;
+
+  function setHomeDone(done) {
+    memHomeDone = done;
+    try {
+      if (done) sessionStorage.setItem(HOME_DONE_KEY, "1");
+      else sessionStorage.removeItem(HOME_DONE_KEY);
+    } catch {
+      /* 保存できない環境ではメモリ上の控えだけで続ける */
+    }
+  }
+
+  function homeDone() {
+    try {
+      return memHomeDone || sessionStorage.getItem(HOME_DONE_KEY) === "1";
+    } catch {
+      return memHomeDone;
+    }
+  }
+
+  function onFirstHome() {
+    if (isLoginScreen()) {
+      if (homeDone()) setHomeDone(false);
+      return true;
+    }
+    if (isLearningScreen()) {
+      // 結果画面のURLはホーム画面と区別がつかないことがあるので、印は
+      // 問題の画面か、実際に結果が出たときだけ付ける
+      if (CONFIG.startUrlPattern.test(location.href) || lastFinishSig !== "") {
+        setHomeDone(true);
+      }
+      return false;
+    }
+    return !homeDone();
+  }
+
+  // ホーム画面のどこかを触ったら、そこから先は出さない（このスクリプトの表示を触った場合は除く）
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      for (let n = e.target; n; n = n.parentElement) {
+        if (String(n.id || "").indexOf("smm-") === 0) return;
+      }
+      if (isLoginScreen()) return;
+      setHomeDone(true);
+      paintIndicator();
+      paintHomeCard();
+    },
+    true
+  );
 
   function runHomeCheck() {
     if (home.running) return;
@@ -1070,7 +1124,7 @@
 
   function paintHomeCard() {
     const existing = document.getElementById("smm-home-card");
-    if (isLearningScreen()) {
+    if (!onFirstHome()) {
       if (existing) existing.remove();
       return;
     }
@@ -1271,8 +1325,8 @@
     };
     log("開始を送信", payload);
     post("/api/study/start", payload).then((r) => {
-      // 開始の送信は、うまくいった時は何も出さない（問題を解くじゃまをしない）
-      if (!r || !r.ok) flashIndicator("⚠ 送信失敗（保存して送り直します）", false);
+      // 開始の送信は何も出さない（問題の文章を隠さない）。失敗は保存して送り直す
+      log("開始の送信結果", r && r.ok);
     });
   }
 
@@ -1328,10 +1382,8 @@
     log("結果を送信", data);
     post("/api/study/finish", data).then((r) => {
       const label = `${data.title ?? "結果"} ${data.score ?? ""}点`;
-      flashIndicator(
-        r && r.ok ? `✓ 送信: ${label}` : "⚠ 送信失敗（保存して送り直します）",
-        r && r.ok
-      );
+      // 失敗はここでは出さない。送り直しても通らないときに「送信できません」が出る
+      if (r && r.ok) flashIndicator(`✓ 送信: ${label}`, true);
     });
   }
 

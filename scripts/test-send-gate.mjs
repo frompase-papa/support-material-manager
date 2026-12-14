@@ -4,7 +4,7 @@
 //
 // 確かめること:
 //   ・普通に送れているあいだは、画面を止めない
-//   ・通信が一瞬乱れただけでは止めない／20秒以上続いたら止める
+//   ・通信が一瞬乱れただけでは止めない／60秒以上続いたら止める
 //   ・止めた画面は、送れた時点で自動で消える
 //   ・サーバーに「内容が不正」と断られたら、捨てずに止める（職員の解除が要る）
 //   ・職員の2秒長押しで解除でき、そのあとしばらく止めない
@@ -194,17 +194,17 @@ const check = (name, ok, detail = "") =>
     `finish=${sentFinish}件 / gate=${t.gate() ? "出ている" : "なし"}`);
 }
 
-// 3) 通信が20秒以上切れたら止める。つながれば自動で消え、記録も届く
+// 3) 通信が60秒以上切れたら止める。つながれば自動で消え、記録も届く
 {
   const t = run();
   await t.advance(1500);
   t.net.mode = "down";
   t.page.score = 100;
-  await t.advance(15_000);
-  check("切れて15秒ではまだ止めない", !t.gate());
-  await t.advance(15_000);
+  await t.advance(45_000);
+  check("切れて45秒ではまだ止めない", !t.gate());
+  await t.advance(30_000);
   const g = t.gate();
-  check("切れて30秒たったら止める", !!g, g ? g.__msg.textContent : "出ていない");
+  check("切れて75秒たったら止める", !!g, g ? g.__msg.textContent : "出ていない");
   const css = g ? g.style.cssText : "";
   check("止めた画面は全面を覆う（上下左右0）", /top:0;left:0;right:0;bottom:0/.test(css));
   const clip = css.match(/clip-path:(polygon\([^;]*\))/);
@@ -290,7 +290,7 @@ const check = (name, ok, detail = "") =>
   check("点数もない画面で番号が無くても止めない", !t.gate());
 }
 
-// 8) APIキー未設定でも記録を捨てない（貯める）。20秒たったら止める
+// 8) APIキー未設定でも記録を捨てない（貯める）。60秒たったら止める
 {
   const t = run({ key: "" });
   await t.advance(1500);
@@ -298,9 +298,9 @@ const check = (name, ok, detail = "") =>
   await t.advance(3_000);
   const q = JSON.parse(t.gm["smm-pending"] || "[]");
   check("キー未設定でも記録を捨てずに貯める", q.length === 1, `${q.length}件`);
-  await t.advance(25_000);
+  await t.advance(65_000);
   const g = t.gate();
-  check("キー未設定のまま20秒たったら止める", !!g, g ? g.__msg.textContent : "出ていない");
+  check("キー未設定のまま60秒たったら止める", !!g, g ? g.__msg.textContent : "出ていない");
 }
 
 // 9) 止める画面が出ている最中も、サイト側の画面（四隅）に触れる前提を壊さない
@@ -309,7 +309,7 @@ const check = (name, ok, detail = "") =>
   await t.advance(1500);
   t.net.mode = "down";
   t.page.score = 100;
-  await t.advance(40_000);
+  await t.advance(75_000);
   const g = t.gate();
   const css = g ? g.style.cssText : "";
   const m = css.match(/clip-path:polygon\(([^)]*\)[^;]*)\)/);
