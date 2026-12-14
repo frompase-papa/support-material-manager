@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         支援教材 学習記録ブリッジ（旧ブラウザ対応版）
 // @namespace    support-material-manager
-// @version      2.5.0
+// @version      2.6.0
 // @description  brain-program の学習開始・結果を支援教材管理アプリへ自動送信します（拡張機能版と同じ動き）。
 // @author       支援教材管理アプリ
 // @match        *://*/*
@@ -19,7 +19,7 @@
 "use strict";
 (function() {
   "use strict";
-  const VERSION = "2.5.0";
+  const VERSION = "2.6.0";
   function suppressLongPressMenu() {
     const isEditable = (t) => {
       if (!t || !t.tagName) return false;
@@ -378,13 +378,34 @@
     }
     return el;
   }
+  function resultStatus() {
+    if (!CONFIG.resultUrlPattern.test(location.href)) return null;
+    if (lastFinishSig === "" || awayCount > 0) return null;
+    const mine = (x) => x.data && x.data.eventId === finishEventId;
+    if (loadRejected().some(mine)) return "rejected";
+    if (finishInFlight) return "sending";
+    if (loadQueue().some(mine)) return "waiting";
+    return "ok";
+  }
+  const RESULT_LOOK = {
+    ok: ["\u2713 \u9001\u4FE1\u3067\u304D\u307E\u3057\u305F", "rgba(5,150,105,.97)"],
+    sending: ["\u2026 \u9001\u4FE1\u3057\u3066\u3044\u307E\u3059", "rgba(37,99,235,.97)"],
+    waiting: ["\u26A0 \u307E\u3060\u9001\u308C\u3066\u3044\u307E\u305B\u3093\uFF08\u81EA\u52D5\u3067\u9001\u308A\u76F4\u3057\u307E\u3059\uFF09", "rgba(220,38,38,.97)"],
+    rejected: ["\u26A0 \u9001\u4FE1\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F\uFF08\u5148\u751F\u3092\u547C\u3093\u3067\u304F\u3060\u3055\u3044\uFF09", "rgba(220,38,38,.97)"]
+  };
   function paintIndicator() {
     const el = ensureIndicator();
     if (!el) return;
-    if (el.__t) return;
+    const result = resultStatus();
+    el.style.display = result || onFirstHome() ? "" : "none";
+    el.style.fontSize = result ? "16px" : "12px";
+    el.style.maxWidth = result ? "calc(100vw - 224px)" : "56vw";
+    el.style.whiteSpace = result ? "normal" : "nowrap";
     const pending = pendingCount();
-    el.style.display = onFirstHome() ? "" : "none";
-    if (!apiKey) {
+    if (result) {
+      el.textContent = RESULT_LOOK[result][0];
+      el.style.background = RESULT_LOOK[result][1];
+    } else if (!apiKey) {
       el.textContent = "\u26A0 API\u30AD\u30FC\u672A\u8A2D\u5B9A \uFF0D \u3053\u3053\u3092\u62BC\u3057\u3066\u5165\u529B";
       el.style.background = "rgba(217,119,6,.95)";
     } else if (pending > 0) {
@@ -394,18 +415,6 @@
       el.textContent = "\u{1F4E1} \u8A18\u9332\u4E2D v" + VERSION;
       el.style.background = "rgba(16,185,129,.95)";
     }
-  }
-  function flashIndicator(msg, ok) {
-    const el = ensureIndicator();
-    if (!el) return;
-    el.textContent = msg;
-    el.style.display = "";
-    el.style.background = ok ? "rgba(37,99,235,.95)" : "rgba(220,38,38,.95)";
-    clearTimeout(el.__t);
-    el.__t = setTimeout(() => {
-      el.__t = null;
-      paintIndicator();
-    }, 2800);
   }
   let noidStartAt = 0;
   let noidFinishAt = 0;
@@ -889,6 +898,7 @@
   let lastFinishSig = "";
   let finishEventId = "";
   let finishSeq = 0;
+  let finishInFlight = false;
   let awayCount = 0;
   const AWAY_NEEDED = 3;
   function newEventId() {
@@ -963,11 +973,12 @@
     data.eventId = finishEventId;
     data.seq = finishSeq;
     log("\u7D50\u679C\u3092\u9001\u4FE1", data);
-    post("/api/study/finish", data).then((r) => {
-      var _a, _b;
-      const label = `${(_a = data.title) != null ? _a : "\u7D50\u679C"} ${(_b = data.score) != null ? _b : ""}\u70B9`;
-      if (r && r.ok) flashIndicator(`\u2713 \u9001\u4FE1: ${label}`, true);
+    finishInFlight = true;
+    post("/api/study/finish", data).then(() => {
+      if (sig === lastFinishSig) finishInFlight = false;
+      paintIndicator();
     });
+    paintIndicator();
   }
   function handleAll() {
     handleStart();

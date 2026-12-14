@@ -317,6 +317,37 @@ const check = (name, ok, detail = "") =>
   check("切り抜きの隅の大きさが指定されている（96px）", !!first && first[1] === "96", first ? first[1] + "px" : "なし");
 }
 
+// 10) 結果画面では送れたかどうかを出し続け、問題の画面では何も出さない
+{
+  const url = "https://x/V030004/V030004E?studentId=10000715&roomId=F260528XNG-00001&categoryId=05&trainingId=02";
+  const pill = (t) => {
+    const el = t.byId.get("smm-rec-indicator");
+    return el && el.style.display !== "none" ? el.textContent : "";
+  };
+  const t = run({ href: url });
+  await t.advance(1500);
+  t.page.score = 100;
+  await t.advance(10_000);
+  check("結果画面では「送信できました」を出し続ける", /送信できました/.test(pill(t)), pill(t));
+  t.page.score = null; // URLはそのままで次へ進む
+  await t.advance(1500);
+  check("点数が消えたら表示も消える", !/送信できました/.test(pill(t)), pill(t));
+
+  const n = run({ href: url });
+  await n.advance(1500);
+  n.net.mode = "down";
+  n.page.score = 100;
+  await n.advance(5_000);
+  check("送れない時は「まだ送れていません」を出す", /まだ送れていません/.test(pill(n)), pill(n));
+  n.net.mode = "ok";
+  await n.advance(25_000);
+  check("送り直せたら「送信できました」に変わる", /送信できました/.test(pill(n)), pill(n));
+
+  const q = run({ href: "https://x/V030501?studentId=10000715&categoryId=05&trainingId=02" });
+  await q.advance(5_000);
+  check("問題の画面では帯を出さない", pill(q) === "", pill(q));
+}
+
 console.log(`検査対象: ${SRC}`);
 console.log(out.join("\n"));
 console.log(out.some((x) => x.includes("FAIL")) ? "\n=== 失敗あり ===" : "\n=== すべて成功 ===");

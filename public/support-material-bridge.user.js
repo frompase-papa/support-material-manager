@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         支援教材 学習記録ブリッジ
 // @namespace    support-material-manager
-// @version      2.5.0
+// @version      2.6.0
 // @description  brain-program の学習開始・結果を支援教材管理アプリへ自動送信します（拡張機能版と同じ動き）。
 // @author       支援教材管理アプリ
 // @match        *://*/*
@@ -40,7 +40,7 @@
 
   // ここと @version は必ず揃える。Tampermonkey は @version を見て自動更新するため、
   // 揃っていないと「画面には新しい番号が出るのに更新が配られない」状態になる。
-  const VERSION = "2.5.0";
+  const VERSION = "2.6.0";
 
   /**
    * 長押しで出るメニュー・文字選択を止める。
@@ -570,21 +570,47 @@
   }
 
   /**
+   * いま出ている結果が送れたかどうか。結果画面（点数が見えている間）だけ値を返す。
+   * sending=送信中 / waiting=まだ送れていない / rejected=断られた / ok=送れた
+   */
+  function resultStatus() {
+    if (!CONFIG.resultUrlPattern.test(location.href)) return null;
+    // awayCount は点数が見えなくなるとすぐ増える。URLが結果画面のまま次へ進んでも出さない
+    if (lastFinishSig === "" || awayCount > 0) return null;
+    const mine = (x) => x.data && x.data.eventId === finishEventId;
+    if (loadRejected().some(mine)) return "rejected";
+    if (finishInFlight) return "sending";
+    if (loadQueue().some(mine)) return "waiting";
+    return "ok";
+  }
+
+  const RESULT_LOOK = {
+    ok: ["✓ 送信できました", "rgba(5,150,105,.97)"],
+    sending: ["… 送信しています", "rgba(37,99,235,.97)"],
+    waiting: ["⚠ まだ送れていません（自動で送り直します）", "rgba(220,38,38,.97)"],
+    rejected: ["⚠ 送信できませんでした（先生を呼んでください）", "rgba(220,38,38,.97)"],
+  };
+
+  /**
    * 帯に今の状態を描く。
    *
-   * 未送信が残っている間は赤いまま出し続ける。
-   * 失敗を2.8秒だけ赤くして緑に戻す作りだと、送れていないことに気づけず、
-   * 一日ぶんの記録が静かに失われた（2026-09-15）。
+   * 出すのは最初のホーム画面と結果画面だけ。問題の画面では文章が隠れて読めなくなるため。
+   * 結果画面では、送れたかどうかを画面にいる間ずっと出す。
    */
   function paintIndicator() {
     const el = ensureIndicator();
     if (!el) return;
-    if (el.__t) return; // 一時表示の最中は上書きしない
+    const result = resultStatus();
+    el.style.display = result || onFirstHome() ? "" : "none";
+    el.style.fontSize = result ? "16px" : "12px";
+    // 結果の表示は読めるように、ホーム画面の帯より幅を広げる（四隅は覆わない）
+    el.style.maxWidth = result ? "calc(100vw - 224px)" : "56vw";
+    el.style.whiteSpace = result ? "normal" : "nowrap";
     const pending = pendingCount();
-    // 出すのは最初のホーム画面だけ（v2.5.0〜）。帯が問題の文章を隠していたため。
-    // どうしても送れないときは、updateGate の「送信できません」が知らせる
-    el.style.display = onFirstHome() ? "" : "none";
-    if (!apiKey) {
+    if (result) {
+      el.textContent = RESULT_LOOK[result][0];
+      el.style.background = RESULT_LOOK[result][1];
+    } else if (!apiKey) {
       el.textContent = "⚠ APIキー未設定 － ここを押して入力";
       el.style.background = "rgba(217,119,6,.95)";
     } else if (pending > 0) {
@@ -594,21 +620,6 @@
       el.textContent = "📡 記録中 v" + VERSION;
       el.style.background = "rgba(16,185,129,.95)"; // 緑：正常
     }
-  }
-
-  function flashIndicator(msg, ok) {
-    const el = ensureIndicator();
-    if (!el) return;
-    el.textContent = msg;
-    el.style.display = "";
-    el.style.background = ok
-      ? "rgba(37,99,235,.95)" // 青：送信
-      : "rgba(220,38,38,.95)"; // 赤：失敗
-    clearTimeout(el.__t);
-    el.__t = setTimeout(() => {
-      el.__t = null;
-      paintIndicator();
-    }, 2800);
   }
 
   // ---- 送れないときに、画面を覆って作業を止める ----
@@ -1265,6 +1276,8 @@
   /** 結果画面を1回見ているあいだ共通の番号。離れたら空にする。 */
   let finishEventId = "";
   let finishSeq = 0;
+  /** いま出ている結果を送信中かどうか */
+  let finishInFlight = false;
   /** 点数が見えない状態が何回続いたか */
   let awayCount = 0;
   /** これだけ続けて見えなければ「離れた」とみなす（一瞬の再描画で誤判定しないため） */
@@ -1380,11 +1393,12 @@
     data.seq = finishSeq;
 
     log("結果を送信", data);
-    post("/api/study/finish", data).then((r) => {
-      const label = `${data.title ?? "結果"} ${data.score ?? ""}点`;
-      // 失敗はここでは出さない。送り直しても通らないときに「送信できません」が出る
-      if (r && r.ok) flashIndicator(`✓ 送信: ${label}`, true);
+    finishInFlight = true;
+    post("/api/study/finish", data).then(() => {
+      if (sig === lastFinishSig) finishInFlight = false;
+      paintIndicator();
     });
+    paintIndicator();
   }
 
   function handleAll() {
