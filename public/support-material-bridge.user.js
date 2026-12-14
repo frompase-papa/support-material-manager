@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         支援教材 学習記録ブリッジ
 // @namespace    support-material-manager
-// @version      2.3.0
+// @version      2.4.0
 // @description  brain-program の学習開始・結果を支援教材管理アプリへ自動送信します（拡張機能版と同じ動き）。
 // @author       支援教材管理アプリ
 // @match        *://*/*
@@ -40,7 +40,7 @@
 
   // ここと @version は必ず揃える。Tampermonkey は @version を見て自動更新するため、
   // 揃っていないと「画面には新しい番号が出るのに更新が配られない」状態になる。
-  const VERSION = "2.3.0";
+  const VERSION = "2.4.0";
 
   /**
    * 長押しで出るメニュー・文字選択を止める。
@@ -581,6 +581,11 @@
     if (!el) return;
     if (el.__t) return; // 一時表示の最中は上書きしない
     const pending = pendingCount();
+    // 問題を解いている最中は出さない（v2.4.0〜）。出すのはホーム画面と結果が出た時だけ。
+    // ただし、記録できていない（キー未設定・未送信）ときは、問題の画面でも知らせる
+    const solving =
+      CONFIG.startUrlPattern.test(location.href) && lastFinishSig === "";
+    el.style.display = solving && apiKey && pending === 0 ? "none" : "";
     if (!apiKey) {
       el.textContent = "⚠ APIキー未設定 － ここを押して入力";
       el.style.background = "rgba(217,119,6,.95)";
@@ -597,6 +602,7 @@
     const el = ensureIndicator();
     if (!el) return;
     el.textContent = msg;
+    el.style.display = "";
     el.style.background = ok
       ? "rgba(37,99,235,.95)" // 青：送信
       : "rgba(220,38,38,.95)"; // 赤：失敗
@@ -964,6 +970,7 @@
       return;
     }
     if (isLoginScreen()) return;
+    if (CONFIG.startUrlPattern.test(location.href)) return; // 問題の画面では出さない
     try {
       sessionStorage.setItem(POPUP_SHOWN_KEY, "1");
     } catch {
@@ -1264,10 +1271,8 @@
     };
     log("開始を送信", payload);
     post("/api/study/start", payload).then((r) => {
-      flashIndicator(
-        r && r.ok ? "▶ 開始を送信" : "⚠ 送信失敗（保存して送り直します）",
-        r && r.ok
-      );
+      // 開始の送信は、うまくいった時は何も出さない（問題を解くじゃまをしない）
+      if (!r || !r.ok) flashIndicator("⚠ 送信失敗（保存して送り直します）", false);
     });
   }
 

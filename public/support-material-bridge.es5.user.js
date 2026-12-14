@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         支援教材 学習記録ブリッジ（旧ブラウザ対応版）
 // @namespace    support-material-manager
-// @version      2.3.0
+// @version      2.4.0
 // @description  brain-program の学習開始・結果を支援教材管理アプリへ自動送信します（拡張機能版と同じ動き）。
 // @author       支援教材管理アプリ
 // @match        *://*/*
@@ -19,7 +19,7 @@
 "use strict";
 (function() {
   "use strict";
-  const VERSION = "2.3.0";
+  const VERSION = "2.4.0";
   function suppressLongPressMenu() {
     const isEditable = (t) => {
       if (!t || !t.tagName) return false;
@@ -383,6 +383,8 @@
     if (!el) return;
     if (el.__t) return;
     const pending = pendingCount();
+    const solving = CONFIG.startUrlPattern.test(location.href) && lastFinishSig === "";
+    el.style.display = solving && apiKey && pending === 0 ? "none" : "";
     if (!apiKey) {
       el.textContent = "\u26A0 API\u30AD\u30FC\u672A\u8A2D\u5B9A \uFF0D \u3053\u3053\u3092\u62BC\u3057\u3066\u5165\u529B";
       el.style.background = "rgba(217,119,6,.95)";
@@ -398,6 +400,7 @@
     const el = ensureIndicator();
     if (!el) return;
     el.textContent = msg;
+    el.style.display = "";
     el.style.background = ok ? "rgba(37,99,235,.95)" : "rgba(220,38,38,.95)";
     clearTimeout(el.__t);
     el.__t = setTimeout(() => {
@@ -659,6 +662,7 @@
       return;
     }
     if (isLoginScreen()) return;
+    if (CONFIG.startUrlPattern.test(location.href)) return;
     try {
       sessionStorage.setItem(POPUP_SHOWN_KEY, "1");
     } catch (e) {
@@ -884,10 +888,7 @@
     };
     log("\u958B\u59CB\u3092\u9001\u4FE1", payload);
     post("/api/study/start", payload).then((r) => {
-      flashIndicator(
-        r && r.ok ? "\u25B6 \u958B\u59CB\u3092\u9001\u4FE1" : "\u26A0 \u9001\u4FE1\u5931\u6557\uFF08\u4FDD\u5B58\u3057\u3066\u9001\u308A\u76F4\u3057\u307E\u3059\uFF09",
-        r && r.ok
-      );
+      if (!r || !r.ok) flashIndicator("\u26A0 \u9001\u4FE1\u5931\u6557\uFF08\u4FDD\u5B58\u3057\u3066\u9001\u308A\u76F4\u3057\u307E\u3059\uFF09", false);
     });
   }
   function handleFinish() {

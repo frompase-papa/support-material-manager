@@ -256,5 +256,17 @@ const homeCard = async (opts) => {
   check("ポップアップが出ない場合は印を付けない", !r.byId.get("smm-start-popup") ? !session["smm-start-popup-shown"] : true);
 }
 
+// 20) 問題を解いている最中は帯を出さない。ホーム画面と結果の画面では出す
+{
+  const shown = (path, gmStore = { "smm-api-key": "k" }) =>
+    run({ hostname: "www.brain-program-001.com", hash: "", path, gmStore }).byId.get("smm-rec-indicator")?.style.display !== "none";
+  check("問題の画面では帯を隠す", !shown("V030501"));
+  check("ホーム画面では帯を出す", shown("home"));
+  check("結果の画面では帯を出す", shown("V030002M"));
+  const pending = JSON.stringify([{ path: "/api/study/finish", data: {}, at: Date.now(), tries: 1 }]);
+  check("未送信があれば問題の画面でも帯を出す", shown("V030501", { "smm-api-key": "k", "smm-pending": pending }));
+  check("キー未設定なら問題の画面でも帯を出す", shown("V030501", {}));
+}
+
 console.log(out.join("\n"));
 console.log(out.some((x) => x.includes("FAIL")) ? "\n=== 失敗あり ===" : "\n=== すべて成功 ===");
