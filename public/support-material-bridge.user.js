@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         支援教材 学習記録ブリッジ
 // @namespace    support-material-manager
-// @version      2.7.0
+// @version      2.8.0
 // @description  brain-program の学習開始・結果を支援教材管理アプリへ自動送信します（拡張機能版と同じ動き）。
 // @author       支援教材管理アプリ
 // @match        *://*/*
@@ -40,7 +40,7 @@
 
   // ここと @version は必ず揃える。Tampermonkey は @version を見て自動更新するため、
   // 揃っていないと「画面には新しい番号が出るのに更新が配られない」状態になる。
-  const VERSION = "2.7.0";
+  const VERSION = "2.8.0";
 
   /**
    * 長押しで出るメニュー・文字選択を止める。
@@ -598,7 +598,8 @@
   /**
    * 帯に今の状態を描く。
    *
-   * 出すのは生徒の移動・ログインの画面と結果画面だけ。問題の画面では文章が隠れて読めなくなるため。
+   * 問題をやっている間も、上に小さく出し続ける（v2.8.0〜）。文章が隠れないよう短い文にする。
+   * ホーム画面では、記録できると確かめて3秒たったら消す。
    * 結果画面では、送れたかどうかを画面にいる間ずっと出す。
    */
   function paintIndicator() {
@@ -606,8 +607,9 @@
     if (!el) return;
     const result = resultStatus();
     const navi = isNaviScreen();
-    if (navi) checkIfDue();
-    el.style.display = result || navi ? "" : "none";
+    trackHomeVisit();
+    checkIfDue();
+    el.style.display = result || !homeHidden() ? "" : "none";
     el.style.fontSize = result ? "16px" : "12px";
     // 結果の表示は読めるように、ホーム画面の帯より幅を広げる（四隅は覆わない）
     el.style.maxWidth = result ? "calc(100vw - 224px)" : "56vw";
@@ -622,8 +624,9 @@
     } else if (pending > 0) {
       el.textContent = "⚠ 未送信 " + pending + "件（自動で送り直します）";
       el.style.background = "rgba(220,38,38,.95)"; // 赤：送れていない
-    } else if (!navi || home.state === "ok") {
-      el.textContent = (navi ? "📡 記録できます v" : "📡 記録中 v") + VERSION;
+    } else if (home.state === "ok") {
+      // 問題の画面では文章を隠さないよう、版の番号を付けずに短くする
+      el.textContent = "📡 記録できます" + (navi ? " v" + VERSION : "");
       el.style.background = "rgba(16,185,129,.95)"; // 緑：正常
     } else if (home.state === "idle" || home.state === "checking") {
       el.textContent = "📡 記録できるか確認中… v" + VERSION;
@@ -999,6 +1002,11 @@
       return;
     }
     showStartPopup();
+    // 「動いています」のお知らせは、押さなくても3秒で閉じる
+    setTimeout(() => {
+      const popup = document.getElementById("smm-start-popup");
+      if (popup) popup.remove();
+    }, 3000);
   }
 
   // ---- ホーム画面の「いまから記録を行います」カード（v2.3.0〜） ----
@@ -1031,6 +1039,60 @@
     if (home.state === "idle") home.state = "checking";
     runHomeCheck();
   }
+
+  // ---- ホーム画面の表示は3秒で消す（v2.8.0〜） ----
+  // 生徒の画面へのログインはホーム画面と同じURLから移るので、出したままにしない。
+  // ★ 3秒は「記録できる」と確かめられてから数える。
+  //   記録できないときは消さない（気づかないまま学習が始まるのを防ぐ）。
+  // 生徒のボタンを押したあとは、大きなカードは出さず、上の小さな帯だけを出し続ける。
+  const HOME_SHOW_MS = 3000;
+  let homeOkAt = 0; // ホーム画面で「記録できます」を出し始めた時刻（0＝まだ）
+  let homeTapped = false; // ホーム画面でボタンを押したか
+
+  function recordingOk() {
+    return !!apiKey && home.state === "ok" && pendingCount() === 0;
+  }
+
+  /** ホーム画面を離れたら忘れる。戻ってきたら、また3秒出す */
+  function trackHomeVisit() {
+    if (!isHomeScreen()) {
+      homeOkAt = 0;
+      homeTapped = false;
+      return;
+    }
+    if (!homeOkAt && recordingOk()) {
+      homeOkAt = Date.now();
+      setTimeout(() => {
+        paintIndicator();
+        paintHomeCard();
+      }, HOME_SHOW_MS);
+    }
+  }
+
+  function homeExpired() {
+    return !!homeOkAt && Date.now() - homeOkAt >= HOME_SHOW_MS && recordingOk();
+  }
+
+  /** ホーム画面で3秒たち、まだ何も押していない（帯もカードも消す） */
+  function homeHidden() {
+    return isHomeScreen() && !homeTapped && homeExpired();
+  }
+
+  // ホーム画面のボタンを押したら、そこから上の小さな帯を出し直す
+  // （このスクリプトの表示を触った場合は除く）
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (!isHomeScreen()) return;
+      for (let n = e.target; n; n = n.parentElement) {
+        if (String(n.id || "").indexOf("smm-") === 0) return;
+      }
+      homeTapped = true;
+      paintIndicator();
+      paintHomeCard();
+    },
+    true
+  );
 
   function runHomeCheck() {
     if (home.running) return;
@@ -1102,7 +1164,8 @@
 
   function paintHomeCard() {
     const existing = document.getElementById("smm-home-card");
-    if (!isHomeScreen()) {
+    trackHomeVisit();
+    if (!isHomeScreen() || homeTapped || homeExpired()) {
       if (existing) existing.remove();
       return;
     }

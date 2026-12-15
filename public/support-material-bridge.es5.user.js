@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         支援教材 学習記録ブリッジ（旧ブラウザ対応版）
 // @namespace    support-material-manager
-// @version      2.7.0
+// @version      2.8.0
 // @description  brain-program の学習開始・結果を支援教材管理アプリへ自動送信します（拡張機能版と同じ動き）。
 // @author       支援教材管理アプリ
 // @match        *://*/*
@@ -19,7 +19,7 @@
 "use strict";
 (function() {
   "use strict";
-  const VERSION = "2.7.0";
+  const VERSION = "2.8.0";
   function suppressLongPressMenu() {
     const isEditable = (t) => {
       if (!t || !t.tagName) return false;
@@ -402,8 +402,9 @@
     if (!el) return;
     const result = resultStatus();
     const navi = isNaviScreen();
-    if (navi) checkIfDue();
-    el.style.display = result || navi ? "" : "none";
+    trackHomeVisit();
+    checkIfDue();
+    el.style.display = result || !homeHidden() ? "" : "none";
     el.style.fontSize = result ? "16px" : "12px";
     el.style.maxWidth = result ? "calc(100vw - 224px)" : "56vw";
     el.style.whiteSpace = result ? "normal" : "nowrap";
@@ -417,8 +418,8 @@
     } else if (pending > 0) {
       el.textContent = "\u26A0 \u672A\u9001\u4FE1 " + pending + "\u4EF6\uFF08\u81EA\u52D5\u3067\u9001\u308A\u76F4\u3057\u307E\u3059\uFF09";
       el.style.background = "rgba(220,38,38,.95)";
-    } else if (!navi || home.state === "ok") {
-      el.textContent = (navi ? "\u{1F4E1} \u8A18\u9332\u3067\u304D\u307E\u3059 v" : "\u{1F4E1} \u8A18\u9332\u4E2D v") + VERSION;
+    } else if (home.state === "ok") {
+      el.textContent = "\u{1F4E1} \u8A18\u9332\u3067\u304D\u307E\u3059" + (navi ? " v" + VERSION : "");
       el.style.background = "rgba(16,185,129,.95)";
     } else if (home.state === "idle" || home.state === "checking") {
       el.textContent = "\u{1F4E1} \u8A18\u9332\u3067\u304D\u308B\u304B\u78BA\u8A8D\u4E2D\u2026 v" + VERSION;
@@ -689,6 +690,10 @@
       return;
     }
     showStartPopup();
+    setTimeout(() => {
+      const popup = document.getElementById("smm-start-popup");
+      if (popup) popup.remove();
+    }, 3e3);
   }
   const HOME_CHECK_MS = 6e4;
   const home = { state: "idle", at: 0, status: 0, running: false };
@@ -704,6 +709,45 @@
     if (home.state === "idle") home.state = "checking";
     runHomeCheck();
   }
+  const HOME_SHOW_MS = 3e3;
+  let homeOkAt = 0;
+  let homeTapped = false;
+  function recordingOk() {
+    return !!apiKey && home.state === "ok" && pendingCount() === 0;
+  }
+  function trackHomeVisit() {
+    if (!isHomeScreen()) {
+      homeOkAt = 0;
+      homeTapped = false;
+      return;
+    }
+    if (!homeOkAt && recordingOk()) {
+      homeOkAt = Date.now();
+      setTimeout(() => {
+        paintIndicator();
+        paintHomeCard();
+      }, HOME_SHOW_MS);
+    }
+  }
+  function homeExpired() {
+    return !!homeOkAt && Date.now() - homeOkAt >= HOME_SHOW_MS && recordingOk();
+  }
+  function homeHidden() {
+    return isHomeScreen() && !homeTapped && homeExpired();
+  }
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (!isHomeScreen()) return;
+      for (let n = e.target; n; n = n.parentElement) {
+        if (String(n.id || "").indexOf("smm-") === 0) return;
+      }
+      homeTapped = true;
+      paintIndicator();
+      paintHomeCard();
+    },
+    true
+  );
   function runHomeCheck() {
     if (home.running) return;
     home.running = true;
@@ -769,7 +813,8 @@
   };
   function paintHomeCard() {
     const existing = document.getElementById("smm-home-card");
-    if (!isHomeScreen()) {
+    trackHomeVisit();
+    if (!isHomeScreen() || homeTapped || homeExpired()) {
       if (existing) existing.remove();
       return;
     }

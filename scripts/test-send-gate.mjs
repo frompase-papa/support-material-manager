@@ -20,7 +20,7 @@ import vm from "node:vm";
 const SRC = process.argv[2] || "public/support-material-bridge.user.js";
 const code = fs.readFileSync(SRC, "utf8");
 
-function run({ key = "k", href } = {}) {
+function run({ mode = "ok", key = "k", href } = {}) {
   let now = 1_700_000_000_000;
   class FakeDate extends Date {
     constructor(...a) {
@@ -81,7 +81,7 @@ function run({ key = "k", href } = {}) {
   });
 
   // 通信の状態: ok / down（つながらない）/ 400（内容不正と断られる）/ 500（サーバー不調）
-  const net = { mode: "ok", attempts: 0, bodies: [] };
+  const net = { mode, attempts: 0, bodies: [] };
   const gm = { "smm-api-key": key };
 
   const timeouts = [];
@@ -99,6 +99,7 @@ function run({ key = "k", href } = {}) {
   };
   setUrl(loc.href);
 
+  const docListeners = {};
   const sandbox = {
     console: { log() {}, warn() {}, error() {} },
     Date: FakeDate,
@@ -108,7 +109,7 @@ function run({ key = "k", href } = {}) {
       getElementById: (id) => byId.get(id) || null,
       querySelector: () => null,
       querySelectorAll: (sel) => (sel === "label" ? labels() : []),
-      addEventListener() {},
+      addEventListener(ev, fn) { (docListeners[ev] = docListeners[ev] || []).push(fn); },
     },
     location: loc,
     window: { addEventListener() {}, stop() {} },
@@ -123,9 +124,10 @@ function run({ key = "k", href } = {}) {
     GM_setValue: (k, v) => { gm[k] = v; },
     GM_registerMenuCommand() {},
     GM_xmlhttpRequest: (o) => {
-      net.attempts += 1;
+      const ping = /\/ping$/.test(o.url); // 記録できるかの確認は、送信回数に数えない
+      if (!ping) net.attempts += 1;
       if (net.mode === "down") return o.onerror && o.onerror({});
-      if (net.mode === "ok") net.bodies.push({ url: o.url, data: JSON.parse(o.data) });
+      if (net.mode === "ok" && !ping) net.bodies.push({ url: o.url, data: JSON.parse(o.data) });
       const status = net.mode === "ok" ? 200 : Number(net.mode);
       return o.onload && o.onload({ status, responseText: "{}" });
     },
@@ -162,7 +164,9 @@ function run({ key = "k", href } = {}) {
   };
 
   const gate = () => byId.get("smm-gate") || null;
-  return { page, net, gm, setUrl, advance, gate, byId, now: () => now };
+  /** 画面のどこか（サイトのボタンなど）を押す */
+  const tap = () => (docListeners.pointerdown || []).forEach((f) => f({ target: null }));
+  return { page, net, gm, setUrl, advance, gate, byId, tap, now: () => now };
 }
 
 const out = [];
@@ -317,7 +321,7 @@ const check = (name, ok, detail = "") =>
   check("切り抜きの隅の大きさが指定されている（96px）", !!first && first[1] === "96", first ? first[1] + "px" : "なし");
 }
 
-// 10) 結果画面では送れたかどうかを出し続け、問題の画面では何も出さない
+// 10) 結果画面では送れたかどうかを出し続け、問題の画面では小さく「記録できます」を出す
 {
   const url = "https://x/V030004/V030004E?studentId=10000715&roomId=F260528XNG-00001&categoryId=05&trainingId=02";
   const pill = (t) => {
@@ -345,7 +349,26 @@ const check = (name, ok, detail = "") =>
 
   const q = run({ href: "https://x/V030501?studentId=10000715&categoryId=05&trainingId=02" });
   await q.advance(5_000);
-  check("問題の画面では帯を出さない", pill(q) === "", pill(q));
+  check("問題の画面では小さく「記録できます」", pill(q) === "📡 記録できます", pill(q));
+
+  // 11) ホーム画面は3秒で消え、ボタンを押すと小さな帯だけ出る
+  const home = "https://x/V000104/V000104L?roomId=F260528XNG-00001";
+  const card = (t) => {
+    const el = t.byId.get("smm-home-card");
+    return !!el && !!el.parentElement;
+  };
+  const h = run({ href: home });
+  await h.advance(2_100);
+  check("ホーム画面ではまずカードと帯を出す", card(h) && /記録できます/.test(pill(h)), pill(h));
+  await h.advance(5_000);
+  check("3秒たつとカードも帯も消える", !card(h) && pill(h) === "", pill(h));
+  h.tap();
+  await h.advance(1_500);
+  check("ボタンを押すと小さな帯だけ出る", !card(h) && /記録できます/.test(pill(h)), pill(h));
+
+  const down = run({ href: home, mode: "down" });
+  await down.advance(10_000);
+  check("記録できないときは3秒たっても消さない", card(down) && /記録できません/.test(pill(down)), pill(down));
 }
 
 console.log(`検査対象: ${SRC}`);

@@ -139,17 +139,21 @@ const check = (n, ok, x = "") => out.push(`${ok ? "PASS" : "**FAIL**"}  ${n}${x 
   );
 }
 
-// 8) 未送信が無ければ通常の表示に戻る
+// 8) 未送信が無く、確認が通れば「記録できます」
 {
   const r = run({
     hostname: "www.brain-program-001.com",
     hash: "",
+    path: "V030501",
     gmStore: { "smm-api-key": "k" },
+    xhr: 200,
   });
+  await new Promise((res) => setTimeout(res, 20));
+  for (const f of r.timers.slice(0, 50)) { if (f.__ms === 15000) continue; try { f(); } catch {} }
   const el = r.byId.get("smm-rec-indicator");
   check(
-    "未送信が無ければ記録中と出る",
-    !!el && /記録中/.test(el.textContent),
+    "問題の画面で確認が通れば記録できますと出る",
+    !!el && el.textContent === "📡 記録できます",
     el ? el.textContent : "帯なし"
   );
 }
@@ -276,9 +280,9 @@ const homeCard = async (opts) => {
   const bad = await boot("V000101/V000101L", { xhr: 401 });
   check("確認が通らなければ「記録できます」と出さない", /記録できません/.test(bad.pill), bad.pill);
   const solving = await boot("V030501");
-  check("問題の画面では帯もカードも出さない", !solving.pill && !solving.card);
+  check("問題の画面では小さく「記録できます」だけ", !solving.card && solving.pill === "📡 記録できます", solving.pill);
   const reading = await boot("V040101");
-  check("番号の形が違う文章問題でも出さない", !reading.pill && !reading.card);
+  check("番号の形が違う文章問題でも小さく出す", !reading.card && reading.pill === "📡 記録できます", reading.pill);
 }
 
 console.log(out.join("\n"));
