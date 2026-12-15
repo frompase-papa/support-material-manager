@@ -60,6 +60,7 @@ function run({ hostname, hash, owner, gmStore, path = "", xhr, session }) {
 }
 
 const out = [];
+const HOME = "V000104/V000104L?roomId=F260528XNG-00001";
 const check = (n, ok, x = "") => out.push(`${ok ? "PASS" : "**FAIL**"}  ${n}${x ? "  … " + x : ""}`);
 
 // 1) 診断モード：無関係なサイトでも帯が出る／エラーにならない
@@ -204,14 +205,14 @@ const check = (n, ok, x = "") => out.push(`${ok ? "PASS" : "**FAIL**"}  ${n}${x 
 
 // 13) ホーム画面：キー未設定なら、確認カードで職員に知らせる
 {
-  const r = run({ hostname: "www.brain-program-001.com", hash: "", path: "home" });
+  const r = run({ hostname: "www.brain-program-001.com", hash: "", path: HOME });
   const c = r.byId.get("smm-home-card");
   check("ホーム画面で確認カードが出る", !!c);
   if (c) check("キー未設定なら案内が出る", /せっていが ありません/.test(c.__t.textContent), c.__t.textContent);
 }
 const tick = () => new Promise((res) => setTimeout(res, 20));
 const homeCard = async (opts) => {
-  const r = run({ hostname: "www.brain-program-001.com", hash: "", path: "home", gmStore: { "smm-api-key": "k" }, ...opts });
+  const r = run({ hostname: "www.brain-program-001.com", hash: "", path: HOME, gmStore: { "smm-api-key": "k" }, ...opts });
   await tick();
   for (const f of r.timers.slice(0, 50)) { if (f.__ms === 15000) continue; try { f(); } catch {} }
   return r.byId.get("smm-home-card");
@@ -256,27 +257,28 @@ const homeCard = async (opts) => {
   check("ポップアップが出ない場合は印を付けない", !r.byId.get("smm-start-popup") ? !session["smm-start-popup-shown"] : true);
 }
 
-// 20) 帯とカードは最初のホーム画面だけ
+// 20) 大きなカードはログイン後の最初の画面だけ。移動・ログインの画面は小さな帯だけ
 {
-  const boot = (path, session, gmStore = { "smm-api-key": "k" }) => {
-    const r = run({ hostname: "www.brain-program-001.com", hash: "", path, gmStore, session });
+  const boot = async (path, opts = {}) => {
+    const r = run({ hostname: "www.brain-program-001.com", hash: "", path, gmStore: { "smm-api-key": "k" }, xhr: 200, ...opts });
+    await tick();
+    for (const f of r.timers.slice(0, 50)) { if (f.__ms === 15000) continue; try { f(); } catch {} }
+    const el = r.byId.get("smm-rec-indicator");
     return {
-      pill: r.byId.get("smm-rec-indicator")?.style.display !== "none",
+      pill: el && el.style.display !== "none" ? el.textContent : "",
       card: !!r.byId.get("smm-home-card"),
     };
   };
-  const session = {};
-  const first = boot("home", session);
-  check("最初のホーム画面では帯とカードを出す", first.pill && first.card);
-  const solving = boot("V030501", session);
+  const first = await boot(HOME);
+  check("V000104では大きなカードを出す", first.card && /記録できます/.test(first.pill), first.pill);
+  const navi = await boot("V000101/V000101L?roomId=x");
+  check("生徒の移動・ログインの画面は小さく「記録できます」", !navi.card && /記録できます v/.test(navi.pill), navi.pill);
+  const bad = await boot("V000101/V000101L", { xhr: 401 });
+  check("確認が通らなければ「記録できます」と出さない", /記録できません/.test(bad.pill), bad.pill);
+  const solving = await boot("V030501");
   check("問題の画面では帯もカードも出さない", !solving.pill && !solving.card);
-  const reading = boot("reading", session);
-  check("問題を始めた後は、番号の形が違う文章問題でも出さない", !reading.pill && !reading.card);
-  const pending = JSON.stringify([{ path: "/api/study/finish", data: {}, at: Date.now(), tries: 1 }]);
-  const p = boot("reading", session, { "smm-api-key": "k", "smm-pending": pending });
-  check("未送信があっても、問題の画面に帯は出さない", !p.pill && !p.card);
-  const touched = boot("reading", { "smm-home-done": "1" });
-  check("ホーム画面を触った後は出さない", !touched.pill && !touched.card);
+  const reading = await boot("V040101");
+  check("番号の形が違う文章問題でも出さない", !reading.pill && !reading.card);
 }
 
 console.log(out.join("\n"));

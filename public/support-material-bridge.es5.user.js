@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         支援教材 学習記録ブリッジ（旧ブラウザ対応版）
 // @namespace    support-material-manager
-// @version      2.6.0
+// @version      2.7.0
 // @description  brain-program の学習開始・結果を支援教材管理アプリへ自動送信します（拡張機能版と同じ動き）。
 // @author       支援教材管理アプリ
 // @match        *://*/*
@@ -19,7 +19,7 @@
 "use strict";
 (function() {
   "use strict";
-  const VERSION = "2.6.0";
+  const VERSION = "2.7.0";
   function suppressLongPressMenu() {
     const isEditable = (t) => {
       if (!t || !t.tagName) return false;
@@ -137,6 +137,10 @@
     resultUrlPattern: /V030002M|V030004E|V030000/i,
     // 問題（学習開始）画面と判定するURLパターン
     startUrlPattern: /V0305\d{2}/i,
+    // ログイン後に最初に出る画面（大きな確認カードはここだけに出す）
+    homeUrlPattern: /\/V000104\//i,
+    // 生徒の移動・ログインなど、問題ではない画面（小さな帯を出す）
+    naviUrlPattern: /\/V0001\d{2}\//i,
     // デバッグログを出す
     debug: true
   };
@@ -397,7 +401,9 @@
     const el = ensureIndicator();
     if (!el) return;
     const result = resultStatus();
-    el.style.display = result || onFirstHome() ? "" : "none";
+    const navi = isNaviScreen();
+    if (navi) checkIfDue();
+    el.style.display = result || navi ? "" : "none";
     el.style.fontSize = result ? "16px" : "12px";
     el.style.maxWidth = result ? "calc(100vw - 224px)" : "56vw";
     el.style.whiteSpace = result ? "normal" : "nowrap";
@@ -411,9 +417,15 @@
     } else if (pending > 0) {
       el.textContent = "\u26A0 \u672A\u9001\u4FE1 " + pending + "\u4EF6\uFF08\u81EA\u52D5\u3067\u9001\u308A\u76F4\u3057\u307E\u3059\uFF09";
       el.style.background = "rgba(220,38,38,.95)";
-    } else {
-      el.textContent = "\u{1F4E1} \u8A18\u9332\u4E2D v" + VERSION;
+    } else if (!navi || home.state === "ok") {
+      el.textContent = (navi ? "\u{1F4E1} \u8A18\u9332\u3067\u304D\u307E\u3059 v" : "\u{1F4E1} \u8A18\u9332\u4E2D v") + VERSION;
       el.style.background = "rgba(16,185,129,.95)";
+    } else if (home.state === "idle" || home.state === "checking") {
+      el.textContent = "\u{1F4E1} \u8A18\u9332\u3067\u304D\u308B\u304B\u78BA\u8A8D\u4E2D\u2026 v" + VERSION;
+      el.style.background = "rgba(37,99,235,.95)";
+    } else {
+      el.textContent = "\u26A0 \u3044\u307E \u8A18\u9332\u3067\u304D\u307E\u305B\u3093\uFF08\u5148\u751F\u3092\u547C\u3093\u3067\u304F\u3060\u3055\u3044\uFF09";
+      el.style.background = "rgba(220,38,38,.95)";
     }
   }
   let noidStartAt = 0;
@@ -660,7 +672,7 @@
   }
   function maybeShowStartPopup() {
     if (!document.body) return;
-    if (!onFirstHome()) return;
+    if (!isNaviScreen()) return;
     if (!apiKey) {
       showStartPopup();
       return;
@@ -680,52 +692,18 @@
   }
   const HOME_CHECK_MS = 6e4;
   const home = { state: "idle", at: 0, status: 0, running: false };
-  function isLearningScreen() {
-    return CONFIG.startUrlPattern.test(location.href) || CONFIG.resultUrlPattern.test(location.href) || lastFinishSig !== "";
+  function isHomeScreen() {
+    return CONFIG.homeUrlPattern.test(location.href);
   }
-  const HOME_DONE_KEY = "smm-home-done";
-  let memHomeDone = false;
-  function setHomeDone(done) {
-    memHomeDone = done;
-    try {
-      if (done) sessionStorage.setItem(HOME_DONE_KEY, "1");
-      else sessionStorage.removeItem(HOME_DONE_KEY);
-    } catch (e) {
-    }
+  function isNaviScreen() {
+    return CONFIG.naviUrlPattern.test(location.href) || isLoginScreen();
   }
-  function homeDone() {
-    try {
-      return memHomeDone || sessionStorage.getItem(HOME_DONE_KEY) === "1";
-    } catch (e) {
-      return memHomeDone;
-    }
+  function checkIfDue() {
+    if (!apiKey || home.running) return;
+    if (home.state !== "idle" && Date.now() - home.at <= HOME_CHECK_MS) return;
+    if (home.state === "idle") home.state = "checking";
+    runHomeCheck();
   }
-  function onFirstHome() {
-    if (isLoginScreen()) {
-      if (homeDone()) setHomeDone(false);
-      return true;
-    }
-    if (isLearningScreen()) {
-      if (CONFIG.startUrlPattern.test(location.href) || lastFinishSig !== "") {
-        setHomeDone(true);
-      }
-      return false;
-    }
-    return !homeDone();
-  }
-  document.addEventListener(
-    "pointerdown",
-    (e) => {
-      for (let n = e.target; n; n = n.parentElement) {
-        if (String(n.id || "").indexOf("smm-") === 0) return;
-      }
-      if (isLoginScreen()) return;
-      setHomeDone(true);
-      paintIndicator();
-      paintHomeCard();
-    },
-    true
-  );
   function runHomeCheck() {
     if (home.running) return;
     home.running = true;
@@ -791,16 +769,13 @@
   };
   function paintHomeCard() {
     const existing = document.getElementById("smm-home-card");
-    if (!onFirstHome()) {
+    if (!isHomeScreen()) {
       if (existing) existing.remove();
       return;
     }
     const root = uiRoot();
     if (!root) return;
-    if (apiKey && !home.running && (home.state === "idle" || Date.now() - home.at > HOME_CHECK_MS)) {
-      if (home.state === "idle") home.state = "checking";
-      runHomeCheck();
-    }
+    checkIfDue();
     let el = existing;
     if (!el) {
       el = document.createElement("div");

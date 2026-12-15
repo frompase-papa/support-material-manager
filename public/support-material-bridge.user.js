@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         支援教材 学習記録ブリッジ
 // @namespace    support-material-manager
-// @version      2.6.0
+// @version      2.7.0
 // @description  brain-program の学習開始・結果を支援教材管理アプリへ自動送信します（拡張機能版と同じ動き）。
 // @author       支援教材管理アプリ
 // @match        *://*/*
@@ -40,7 +40,7 @@
 
   // ここと @version は必ず揃える。Tampermonkey は @version を見て自動更新するため、
   // 揃っていないと「画面には新しい番号が出るのに更新が配られない」状態になる。
-  const VERSION = "2.6.0";
+  const VERSION = "2.7.0";
 
   /**
    * 長押しで出るメニュー・文字選択を止める。
@@ -232,6 +232,10 @@
     resultUrlPattern: /V030002M|V030004E|V030000/i,
     // 問題（学習開始）画面と判定するURLパターン
     startUrlPattern: /V0305\d{2}/i,
+    // ログイン後に最初に出る画面（大きな確認カードはここだけに出す）
+    homeUrlPattern: /\/V000104\//i,
+    // 生徒の移動・ログインなど、問題ではない画面（小さな帯を出す）
+    naviUrlPattern: /\/V0001\d{2}\//i,
     // デバッグログを出す
     debug: true,
   };
@@ -594,14 +598,16 @@
   /**
    * 帯に今の状態を描く。
    *
-   * 出すのは最初のホーム画面と結果画面だけ。問題の画面では文章が隠れて読めなくなるため。
+   * 出すのは生徒の移動・ログインの画面と結果画面だけ。問題の画面では文章が隠れて読めなくなるため。
    * 結果画面では、送れたかどうかを画面にいる間ずっと出す。
    */
   function paintIndicator() {
     const el = ensureIndicator();
     if (!el) return;
     const result = resultStatus();
-    el.style.display = result || onFirstHome() ? "" : "none";
+    const navi = isNaviScreen();
+    if (navi) checkIfDue();
+    el.style.display = result || navi ? "" : "none";
     el.style.fontSize = result ? "16px" : "12px";
     // 結果の表示は読めるように、ホーム画面の帯より幅を広げる（四隅は覆わない）
     el.style.maxWidth = result ? "calc(100vw - 224px)" : "56vw";
@@ -616,9 +622,16 @@
     } else if (pending > 0) {
       el.textContent = "⚠ 未送信 " + pending + "件（自動で送り直します）";
       el.style.background = "rgba(220,38,38,.95)"; // 赤：送れていない
-    } else {
-      el.textContent = "📡 記録中 v" + VERSION;
+    } else if (!navi || home.state === "ok") {
+      el.textContent = (navi ? "📡 記録できます v" : "📡 記録中 v") + VERSION;
       el.style.background = "rgba(16,185,129,.95)"; // 緑：正常
+    } else if (home.state === "idle" || home.state === "checking") {
+      el.textContent = "📡 記録できるか確認中… v" + VERSION;
+      el.style.background = "rgba(37,99,235,.95)";
+    } else {
+      // 確認に通っていないのに「記録できます」とは出さない
+      el.textContent = "⚠ いま 記録できません（先生を呼んでください）";
+      el.style.background = "rgba(220,38,38,.95)";
     }
   }
 
@@ -959,7 +972,7 @@
 
   function maybeShowStartPopup() {
     if (!document.body) return;
-    if (!onFirstHome()) return; // 最初のホーム画面以外では出さない（文章を隠さない）
+    if (!isNaviScreen()) return; // 問題の画面などでは出さない（文章を隠さない）
 
     // APIキーが未設定のうちは、条件を一切かけずに必ず出す。
     // 「一度出した」印（sessionStorage）で止めると、印だけ付いて本体が出なかった
@@ -989,81 +1002,35 @@
   }
 
   // ---- ホーム画面の「いまから記録を行います」カード（v2.3.0〜） ----
-  // 画面すみの小さな「📡 記録中」だけでは、職員が「本当に記録できているか」を
+  // 画面すみの小さな帯だけでは、職員が「本当に記録できているか」を
   // 判断できず、記録が取れないまま学習が進んでしまった（2026-12-12）。
-  // 学習中ではない画面（ログイン・生徒選択などのホーム画面）では、大きなカードで
-  // 「いまから記録を行います」と出し、サーバーへ実際に問い合わせた結果
-  // （記録できる／できない、できない理由）を見せる。
+  // ログイン後の最初の画面（V000104）では、大きなカードで「いまから記録を行います」と
+  // 出し、サーバーへ実際に問い合わせた結果（記録できる／できない、理由）を見せる。
+  // それ以外の生徒の移動・ログインの画面は、上の小さな帯だけにする（v2.7.0〜）。
   // ★ カードは触れない（pointer-events:none）ので、サイト側の操作は邪魔しない。
   // ★ 四隅は覆わない（brain-program の強制終了が四隅の操作のため）。
-  // ★ 問題・結果の画面では出さない（学習の邪魔をしないため）。
-  const HOME_CHECK_MS = 60000; // ホーム画面にいる間、この間隔で確かめ直す
+  const HOME_CHECK_MS = 60000; // 帯やカードを出している間、この間隔で確かめ直す
   const home = { state: "idle", at: 0, status: 0, running: false };
 
-  /** 問題・結果の画面（記録している最中の画面）かどうか */
-  function isLearningScreen() {
-    return (
-      CONFIG.startUrlPattern.test(location.href) ||
-      CONFIG.resultUrlPattern.test(location.href) ||
-      lastFinishSig !== ""
-    );
+  // ---- 画面の見分け ----
+  // 文章を読む問題などは問題の番号の形が違い、「問題ではない画面」を引き算では
+  // 決められない。そこで、出してよい画面のほうを指定する。
+  function isHomeScreen() {
+    return CONFIG.homeUrlPattern.test(location.href);
   }
 
-  // ---- 最初のホーム画面かどうか（v2.5.0〜） ----
-  // 画面のURLでは見分けられない（文章を読む問題などは、問題の番号の形が違う）。
-  // そこで「ログインしてから、どこかを触るまで」を最初のホーム画面とする。
-  // ログイン画面に戻ったら、もう一度出せるようにする。
-  const HOME_DONE_KEY = "smm-home-done";
-  let memHomeDone = false;
-
-  function setHomeDone(done) {
-    memHomeDone = done;
-    try {
-      if (done) sessionStorage.setItem(HOME_DONE_KEY, "1");
-      else sessionStorage.removeItem(HOME_DONE_KEY);
-    } catch {
-      /* 保存できない環境ではメモリ上の控えだけで続ける */
-    }
+  /** 生徒の移動・ログインの画面（ホーム画面を含む） */
+  function isNaviScreen() {
+    return CONFIG.naviUrlPattern.test(location.href) || isLoginScreen();
   }
 
-  function homeDone() {
-    try {
-      return memHomeDone || sessionStorage.getItem(HOME_DONE_KEY) === "1";
-    } catch {
-      return memHomeDone;
-    }
+  /** 初回と、一定時間ごとに、記録できるかを確かめる */
+  function checkIfDue() {
+    if (!apiKey || home.running) return;
+    if (home.state !== "idle" && Date.now() - home.at <= HOME_CHECK_MS) return;
+    if (home.state === "idle") home.state = "checking";
+    runHomeCheck();
   }
-
-  function onFirstHome() {
-    if (isLoginScreen()) {
-      if (homeDone()) setHomeDone(false);
-      return true;
-    }
-    if (isLearningScreen()) {
-      // 結果画面のURLはホーム画面と区別がつかないことがあるので、印は
-      // 問題の画面か、実際に結果が出たときだけ付ける
-      if (CONFIG.startUrlPattern.test(location.href) || lastFinishSig !== "") {
-        setHomeDone(true);
-      }
-      return false;
-    }
-    return !homeDone();
-  }
-
-  // ホーム画面のどこかを触ったら、そこから先は出さない（このスクリプトの表示を触った場合は除く）
-  document.addEventListener(
-    "pointerdown",
-    (e) => {
-      for (let n = e.target; n; n = n.parentElement) {
-        if (String(n.id || "").indexOf("smm-") === 0) return;
-      }
-      if (isLoginScreen()) return;
-      setHomeDone(true);
-      paintIndicator();
-      paintHomeCard();
-    },
-    true
-  );
 
   function runHomeCheck() {
     if (home.running) return;
@@ -1135,18 +1102,14 @@
 
   function paintHomeCard() {
     const existing = document.getElementById("smm-home-card");
-    if (!onFirstHome()) {
+    if (!isHomeScreen()) {
       if (existing) existing.remove();
       return;
     }
     const root = uiRoot();
     if (!root) return;
 
-    // 確かめる：初回と、一定時間ごと。ホーム画面に戻るたびに確かめ直す
-    if (apiKey && !home.running && (home.state === "idle" || Date.now() - home.at > HOME_CHECK_MS)) {
-      if (home.state === "idle") home.state = "checking";
-      runHomeCheck();
-    }
+    checkIfDue();
 
     let el = existing;
     if (!el) {
