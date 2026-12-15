@@ -366,6 +366,13 @@ const check = (name, ok, detail = "") =>
   await h.advance(1_500);
   check("ボタンを押すと小さな帯だけ出る", !card(h) && /記録できます/.test(pill(h)), pill(h));
 
+  // 問題の画面がホーム画面と同じURLでも、途中で別の番地を通っても、帯は消さない
+  h.setUrl("https://x/V000101/V000101L");
+  await h.advance(2_100);
+  h.setUrl(home);
+  await h.advance(10_000);
+  check("別の番地を通って同じURLの問題に戻っても帯は消えない", /記録できます/.test(pill(h)), pill(h));
+
   const down = run({ href: home, mode: "down" });
   await down.advance(10_000);
   check("記録できないときは3秒たっても消さない", card(down) && /記録できません/.test(pill(down)), pill(down));

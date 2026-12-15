@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         支援教材 学習記録ブリッジ
 // @namespace    support-material-manager
-// @version      2.8.0
+// @version      2.8.1
 // @description  brain-program の学習開始・結果を支援教材管理アプリへ自動送信します（拡張機能版と同じ動き）。
 // @author       支援教材管理アプリ
 // @match        *://*/*
@@ -40,7 +40,7 @@
 
   // ここと @version は必ず揃える。Tampermonkey は @version を見て自動更新するため、
   // 揃っていないと「画面には新しい番号が出るのに更新が配られない」状態になる。
-  const VERSION = "2.8.0";
+  const VERSION = "2.8.1";
 
   /**
    * 長押しで出るメニュー・文字選択を止める。
@@ -1073,25 +1073,49 @@
     return !!homeOkAt && Date.now() - homeOkAt >= HOME_SHOW_MS && recordingOk();
   }
 
-  /** ホーム画面で3秒たち、まだ何も押していない（帯もカードも消す） */
-  function homeHidden() {
-    return isHomeScreen() && !homeTapped && homeExpired();
+  // 一度でもサイトのボタンを押したら、そのタブでは小さな帯を消さない。
+  // ★ 問題の画面はホーム画面と同じURLのことがある。「ホーム画面を離れたら忘れる」
+  //   記憶で帯を消すと、問題をやっている最中に帯が消える。
+  const USED_KEY = "smm-used";
+  let memUsed = false;
+
+  function markUsed() {
+    memUsed = true;
+    try {
+      sessionStorage.setItem(USED_KEY, "1");
+    } catch {
+      /* 保存できない環境ではメモリ上の控えだけで続ける */
+    }
   }
 
-  // ホーム画面のボタンを押したら、そこから上の小さな帯を出し直す
-  // （このスクリプトの表示を触った場合は除く）
-  document.addEventListener(
-    "pointerdown",
-    (e) => {
-      if (!isHomeScreen()) return;
-      for (let n = e.target; n; n = n.parentElement) {
-        if (String(n.id || "").indexOf("smm-") === 0) return;
-      }
-      homeTapped = true;
-      paintIndicator();
-      paintHomeCard();
-    },
-    true
+  function used() {
+    try {
+      return memUsed || sessionStorage.getItem(USED_KEY) === "1";
+    } catch {
+      return memUsed;
+    }
+  }
+
+  /** ログインして最初のホーム画面で3秒たった（小さな帯を消す） */
+  function homeHidden() {
+    return isHomeScreen() && !used() && homeExpired();
+  }
+
+  // サイトのボタンを押したら、そこから上の小さな帯を出し続ける
+  // （このスクリプトの表示と、ログイン画面の操作は除く）。
+  // 端末によって届くイベントが違うことがあるので、複数を見ておく。
+  const onTap = (e) => {
+    for (let n = e.target; n; n = n.parentElement) {
+      if (String(n.id || "").indexOf("smm-") === 0) return;
+    }
+    if (isLoginScreen()) return;
+    markUsed();
+    if (isHomeScreen()) homeTapped = true;
+    paintIndicator();
+    paintHomeCard();
+  };
+  ["pointerdown", "touchstart", "click"].forEach((ev) =>
+    document.addEventListener(ev, onTap, true)
   );
 
   function runHomeCheck() {

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         支援教材 学習記録ブリッジ（旧ブラウザ対応版）
 // @namespace    support-material-manager
-// @version      2.8.0
+// @version      2.8.1
 // @description  brain-program の学習開始・結果を支援教材管理アプリへ自動送信します（拡張機能版と同じ動き）。
 // @author       支援教材管理アプリ
 // @match        *://*/*
@@ -19,7 +19,7 @@
 "use strict";
 (function() {
   "use strict";
-  const VERSION = "2.8.0";
+  const VERSION = "2.8.1";
   function suppressLongPressMenu() {
     const isEditable = (t) => {
       if (!t || !t.tagName) return false;
@@ -732,21 +732,37 @@
   function homeExpired() {
     return !!homeOkAt && Date.now() - homeOkAt >= HOME_SHOW_MS && recordingOk();
   }
-  function homeHidden() {
-    return isHomeScreen() && !homeTapped && homeExpired();
+  const USED_KEY = "smm-used";
+  let memUsed = false;
+  function markUsed() {
+    memUsed = true;
+    try {
+      sessionStorage.setItem(USED_KEY, "1");
+    } catch (e) {
+    }
   }
-  document.addEventListener(
-    "pointerdown",
-    (e) => {
-      if (!isHomeScreen()) return;
-      for (let n = e.target; n; n = n.parentElement) {
-        if (String(n.id || "").indexOf("smm-") === 0) return;
-      }
-      homeTapped = true;
-      paintIndicator();
-      paintHomeCard();
-    },
-    true
+  function used() {
+    try {
+      return memUsed || sessionStorage.getItem(USED_KEY) === "1";
+    } catch (e) {
+      return memUsed;
+    }
+  }
+  function homeHidden() {
+    return isHomeScreen() && !used() && homeExpired();
+  }
+  const onTap = (e) => {
+    for (let n = e.target; n; n = n.parentElement) {
+      if (String(n.id || "").indexOf("smm-") === 0) return;
+    }
+    if (isLoginScreen()) return;
+    markUsed();
+    if (isHomeScreen()) homeTapped = true;
+    paintIndicator();
+    paintHomeCard();
+  };
+  ["pointerdown", "touchstart", "click"].forEach(
+    (ev) => document.addEventListener(ev, onTap, true)
   );
   function runHomeCheck() {
     if (home.running) return;
