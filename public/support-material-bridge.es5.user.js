@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         支援教材 学習記録ブリッジ（旧ブラウザ対応版）
 // @namespace    support-material-manager
-// @version      2.8.1
+// @version      2.8.2
 // @description  brain-program の学習開始・結果を支援教材管理アプリへ自動送信します（拡張機能版と同じ動き）。
 // @author       支援教材管理アプリ
 // @match        *://*/*
@@ -19,7 +19,7 @@
 "use strict";
 (function() {
   "use strict";
-  const VERSION = "2.8.1";
+  const VERSION = "2.8.2";
   function suppressLongPressMenu() {
     const isEditable = (t) => {
       if (!t || !t.tagName) return false;
@@ -1025,6 +1025,7 @@
     paintIndicator();
     paintHomeCard();
     flush();
+    handleAll();
     updateGate();
     if (location.href !== lastUrl) {
       lastUrl = location.href;

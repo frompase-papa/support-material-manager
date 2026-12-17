@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         支援教材 学習記録ブリッジ
 // @namespace    support-material-manager
-// @version      2.8.1
+// @version      2.8.2
 // @description  brain-program の学習開始・結果を支援教材管理アプリへ自動送信します（拡張機能版と同じ動き）。
 // @author       支援教材管理アプリ
 // @match        *://*/*
@@ -40,7 +40,7 @@
 
   // ここと @version は必ず揃える。Tampermonkey は @version を見て自動更新するため、
   // 揃っていないと「画面には新しい番号が出るのに更新が配られない」状態になる。
-  const VERSION = "2.8.1";
+  const VERSION = "2.8.2";
 
   /**
    * 長押しで出るメニュー・文字選択を止める。
@@ -1462,6 +1462,9 @@
     paintIndicator(); // 消えないように毎回確保しつつ、未送信の件数も反映
     paintHomeCard(); // ホーム画面では「いまから記録を行います」を大きく出す
     flush(); // 溜まっているぶんの再送（内側で間隔を見ている）
+    // 画面が動き続けると下の DOM 監視が呼ばれず、結果画面を離れたことに気づけなくて
+    // 次の結果が前の結果を上書きする。ここでも必ず定期的に読み取る
+    handleAll();
     updateGate(); // 送れない状態が続いていれば画面を止める／直れば自動で消す
     if (location.href !== lastUrl) {
       lastUrl = location.href;
